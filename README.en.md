@@ -1,16 +1,16 @@
-<h3 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/title-en-dark.svg"><img width="846" src="docs/readme/title-en-light.svg" alt="Nine gates, one live-action MV"></picture></h3>
+<p align="center"><a href="https://j0912hq7-labs.github.io/NineGates-MV-Workflow-on-Tela/en.html"><picture><source type="image/avif" media="(prefers-color-scheme: dark) and (prefers-reduced-motion: no-preference)" srcset="docs/readme/gates-dark.avif"><source media="(prefers-color-scheme: dark)" srcset="docs/readme/gates-still.webp"><source type="image/avif" media="(prefers-reduced-motion: no-preference)" srcset="docs/readme/gates-light.avif"><img width="100%" src="docs/readme/gates.webp" alt="Nine red-hot metal gates rise one by one out of the water and cool to mirror chrome; a vertical screen lights up behind the last one"></picture></a></p>
 
-<p align="center">NineGates is a workflow for live-action music videos that runs on Tela. It goes from the song to storyboard, identity stills, lip-synced video, edit and delivery through nine gates, and each gate waits for your yes. Video runs on MiniMax-H3, stills on Qwen-Image 2.1, all on your own GPU.</p>
+<h3 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/brow-dark.svg"><img height="22" src="docs/readme/brow-light.svg" alt="九闸 NineGates"></picture><br><a href="https://j0912hq7-labs.github.io/NineGates-MV-Workflow-on-Tela/en.html"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/title-en-dark.svg"><img width="846" src="docs/readme/title-en-light.svg" alt="Nine gates, one live-action MV"></picture></a></h3>
 
-<p align="center"><a href="#install"><b>One-click install</b></a> &nbsp;·&nbsp; <a href="ARCHITECTURE.md">Architecture</a> &nbsp;·&nbsp; <a href="MODELS.md">Models</a> &nbsp;·&nbsp; <a href="system/skills/live-action-mv/SKILL.md">Read the rules</a></p>
+<p align="center">A live-action MV workflow on Tela. From the song to the final master, nine gates wait for your yes. MiniMax-H3 for video, Qwen-Image 2.1 for stills, all on your own GPU.</p>
 
-<p align="center"><a href="README.md">中文</a> · <b>English</b> · <a href="README.ko.md">한국어</a></p>
+<p align="center"><a href="https://j0912hq7-labs.github.io/NineGates-MV-Workflow-on-Tela/en.html"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-site-en-dark.svg"><img height="40" src="docs/readme/go-site-en-light.svg" alt="Visit the website"></picture></a>&nbsp;&nbsp;<a href="#install"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-install-en-dark.svg"><img height="40" src="docs/readme/go-install-en-light.svg" alt="One-click install"></picture></a></p>
 
-<p align="center"><sub>The linked documents, the manuals and the command output are in Chinese.</sub></p>
+<p align="center"><a href="README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/lang-zh-off-dark.svg"><img height="30" src="docs/readme/lang-zh-off-light.svg" alt="中文"></picture></a>&nbsp;<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/lang-en-on-dark.svg"><img height="30" src="docs/readme/lang-en-on-light.svg" alt="English"></picture>&nbsp;<a href="README.ko.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/lang-ko-off-dark.svg"><img height="30" src="docs/readme/lang-ko-off-light.svg" alt="한국어"></picture></a></p>
 
-<p align="center"><a href="ARCHITECTURE.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/gates-still.webp"><img width="100%" src="docs/readme/gates.webp" alt="Nine red-hot metal gates rise one by one out of black water and cool to mirror chrome; a vertical screen lights up behind the last one"></picture></a></p>
+<p align="center"><a href="ARCHITECTURE.md">Architecture</a> &nbsp;·&nbsp; <a href="MODELS.md">Models</a> &nbsp;·&nbsp; <a href="system/skills/live-action-mv/SKILL.md">Read the rules</a></p>
 
-<p align="center"><sub>The nine gates are a 3D animation made for this page, not footage from the workflow. Every number below was measured.</sub></p>
+<p align="center"><sub>The nine gates are a 3D animation made for this page, not footage from the workflow. Every number below was measured. The linked documents, the manuals and the command output are in Chinese.</sub></p>
 
 <br>
 
@@ -149,7 +149,7 @@ No separate Python and no administrator rights are needed. There is no macOS or 
 
 <p align="center">Open an issue, or find my WeChat on my profile page. Chinese, English and Korean are all fine.</p>
 
-<p align="center"><a href="https://github.com/j0912hq7-Labs/NineGates-MV-Workflow-on-Tela/issues/new/choose"><b>Open an issue</b></a> &nbsp;·&nbsp; <a href="https://j0912hq7-labs.github.io/j0912hq7-Labs/en.html#contact">My profile page</a></p>
+<p align="center"><a href="https://github.com/j0912hq7-Labs/NineGates-MV-Workflow-on-Tela/issues/new/choose"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-issue-en-dark.svg"><img height="40" src="docs/readme/go-issue-en-light.svg" alt="Open an issue"></picture></a>&nbsp;&nbsp;<a href="https://j0912hq7-labs.github.io/j0912hq7-Labs/en.html#contact"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-me-en-dark.svg"><img height="40" src="docs/readme/go-me-en-light.svg" alt="My profile page"></picture></a></p>
 
 ---
 

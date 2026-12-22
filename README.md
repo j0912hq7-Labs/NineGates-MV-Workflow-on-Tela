@@ -1,12 +1,14 @@
-<h3 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/title-zh-dark.svg"><img width="846" src="docs/readme/title-zh-light.svg" alt="九道闸门，一支真人 MV"></picture></h3>
+<p align="center"><a href="https://j0912hq7-labs.github.io/NineGates-MV-Workflow-on-Tela/"><picture><source type="image/avif" media="(prefers-color-scheme: dark) and (prefers-reduced-motion: no-preference)" srcset="docs/readme/gates-dark.avif"><source media="(prefers-color-scheme: dark)" srcset="docs/readme/gates-still.webp"><source type="image/avif" media="(prefers-reduced-motion: no-preference)" srcset="docs/readme/gates-light.avif"><img width="100%" src="docs/readme/gates.webp" alt="九道烧红的金属门从水面依次升起，冷却成镜面，最后一道门后亮起一块竖屏"></picture></a></p>
 
-<p align="center">九闸 NineGates 是一套跑在 Tela 上的真人 MV 工作流。从听歌、分镜、定妆、对口型视频，到剪辑和交付，一共九道闸门，每一道都等你点头。视频接 MiniMax-H3，定妆接 Qwen-Image 2.1，全程在你自己的显卡上跑。</p>
+<h3 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/brow-dark.svg"><img height="22" src="docs/readme/brow-light.svg" alt="九闸 NineGates"></picture><br><a href="https://j0912hq7-labs.github.io/NineGates-MV-Workflow-on-Tela/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/title-zh-dark.svg"><img width="846" src="docs/readme/title-zh-light.svg" alt="九道闸门，一支真人 MV"></picture></a></h3>
 
-<p align="center"><a href="#install"><b>一键安装</b></a> &nbsp;·&nbsp; <a href="ARCHITECTURE.md">架构</a> &nbsp;·&nbsp; <a href="MODELS.md">能接的模型</a> &nbsp;·&nbsp; <a href="system/skills/live-action-mv/SKILL.md">看规则原文</a></p>
+<p align="center">跑在 Tela 上的真人 MV 工作流。从听歌到交付，九道闸门都等你点头。视频接 MiniMax-H3，定妆接 Qwen-Image 2.1，全程在你自己的显卡上跑。</p>
 
-<p align="center"><b>中文</b> · <a href="README.en.md">English</a> · <a href="README.ko.md">한국어</a></p>
+<p align="center"><a href="https://j0912hq7-labs.github.io/NineGates-MV-Workflow-on-Tela/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-site-zh-dark.svg"><img height="40" src="docs/readme/go-site-zh-light.svg" alt="打开官网"></picture></a>&nbsp;&nbsp;<a href="#install"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-install-zh-dark.svg"><img height="40" src="docs/readme/go-install-zh-light.svg" alt="一键安装"></picture></a></p>
 
-<p align="center"><a href="ARCHITECTURE.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/gates-still.webp"><img width="100%" src="docs/readme/gates.webp" alt="九道烧红的金属门从黑色水面依次升起，冷却成镜面，最后一道门后亮起一块竖屏"></picture></a></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/lang-zh-on-dark.svg"><img height="30" src="docs/readme/lang-zh-on-light.svg" alt="中文"></picture>&nbsp;<a href="README.en.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/lang-en-off-dark.svg"><img height="30" src="docs/readme/lang-en-off-light.svg" alt="English"></picture></a>&nbsp;<a href="README.ko.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/lang-ko-off-dark.svg"><img height="30" src="docs/readme/lang-ko-off-light.svg" alt="한국어"></picture></a></p>
+
+<p align="center"><a href="ARCHITECTURE.md">架构</a> &nbsp;·&nbsp; <a href="MODELS.md">能接的模型</a> &nbsp;·&nbsp; <a href="system/skills/live-action-mv/SKILL.md">看规则原文</a></p>
 
 <p align="center"><sub>这九道门是为页面做的三维动画，不是工作流拍出来的画面。下面的数字都是实测。</sub></p>
 
@@ -147,7 +149,7 @@
 
 <p align="center">去 Issues 留言，或者到我的主页上找微信。中文、英文、韩文都行。</p>
 
-<p align="center"><a href="https://github.com/j0912hq7-Labs/NineGates-MV-Workflow-on-Tela/issues/new/choose"><b>去 Issues 留言</b></a> &nbsp;·&nbsp; <a href="https://j0912hq7-labs.github.io/j0912hq7-Labs/#contact">我的主页</a></p>
+<p align="center"><a href="https://github.com/j0912hq7-Labs/NineGates-MV-Workflow-on-Tela/issues/new/choose"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-issue-zh-dark.svg"><img height="40" src="docs/readme/go-issue-zh-light.svg" alt="去 Issues 留言"></picture></a>&nbsp;&nbsp;<a href="https://j0912hq7-labs.github.io/j0912hq7-Labs/#contact"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-me-zh-dark.svg"><img height="40" src="docs/readme/go-me-zh-light.svg" alt="我的主页"></picture></a></p>
 
 ---
 

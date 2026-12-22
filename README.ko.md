@@ -1,16 +1,16 @@
-<h3 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/title-ko-dark.svg"><img width="846" src="docs/readme/title-ko-light.svg" alt="아홉 관문, 실사 MV 한 편"></picture></h3>
+<p align="center"><a href="https://j0912hq7-labs.github.io/NineGates-MV-Workflow-on-Tela/ko.html"><picture><source type="image/avif" media="(prefers-color-scheme: dark) and (prefers-reduced-motion: no-preference)" srcset="docs/readme/gates-dark.avif"><source media="(prefers-color-scheme: dark)" srcset="docs/readme/gates-still.webp"><source type="image/avif" media="(prefers-reduced-motion: no-preference)" srcset="docs/readme/gates-light.avif"><img width="100%" src="docs/readme/gates.webp" alt="붉게 달아오른 금속 문 아홉 개가 수면에서 차례로 솟아올라 거울처럼 식고, 마지막 문 뒤에서 세로 화면이 켜집니다"></picture></a></p>
 
-<p align="center">NineGates(九闸)는 Tela 위에서 돌아가는 실사 뮤직비디오 워크플로입니다. 곡 분석부터 콘티, 캐릭터 스틸, 립싱크 영상, 편집, 납품까지 아홉 개의 관문을 지나며, 관문마다 당신의 승인을 기다립니다. 영상은 MiniMax-H3, 스틸은 Qwen-Image 2.1을 쓰고, 전 과정이 당신의 그래픽카드에서 돌아갑니다.</p>
+<h3 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/brow-dark.svg"><img height="22" src="docs/readme/brow-light.svg" alt="九闸 NineGates"></picture><br><a href="https://j0912hq7-labs.github.io/NineGates-MV-Workflow-on-Tela/ko.html"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/title-ko-dark.svg"><img width="846" src="docs/readme/title-ko-light.svg" alt="아홉 관문, 실사 MV 한 편"></picture></a></h3>
 
-<p align="center"><a href="#install"><b>원클릭 설치</b></a> &nbsp;·&nbsp; <a href="ARCHITECTURE.md">아키텍처</a> &nbsp;·&nbsp; <a href="MODELS.md">연결할 수 있는 모델</a> &nbsp;·&nbsp; <a href="system/skills/live-action-mv/SKILL.md">규칙 원문 보기</a></p>
+<p align="center">Tela 위에서 돌아가는 실사 MV 워크플로입니다. 곡 분석부터 납품까지 아홉 관문이 당신의 승인을 기다립니다. 영상은 MiniMax-H3, 스틸은 Qwen-Image 2.1, 모두 당신의 그래픽카드에서 돌아갑니다.</p>
 
-<p align="center"><a href="README.md">中文</a> · <a href="README.en.md">English</a> · <b>한국어</b></p>
+<p align="center"><a href="https://j0912hq7-labs.github.io/NineGates-MV-Workflow-on-Tela/ko.html"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-site-ko-dark.svg"><img height="40" src="docs/readme/go-site-ko-light.svg" alt="공식 사이트"></picture></a>&nbsp;&nbsp;<a href="#install"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-install-ko-dark.svg"><img height="40" src="docs/readme/go-install-ko-light.svg" alt="원클릭 설치"></picture></a></p>
 
-<p align="center"><sub>연결된 문서와 매뉴얼, 명령 출력은 중국어로 되어 있습니다.</sub></p>
+<p align="center"><a href="README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/lang-zh-off-dark.svg"><img height="30" src="docs/readme/lang-zh-off-light.svg" alt="中文"></picture></a>&nbsp;<a href="README.en.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/lang-en-off-dark.svg"><img height="30" src="docs/readme/lang-en-off-light.svg" alt="English"></picture></a>&nbsp;<picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/lang-ko-on-dark.svg"><img height="30" src="docs/readme/lang-ko-on-light.svg" alt="한국어"></picture></p>
 
-<p align="center"><a href="ARCHITECTURE.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/gates-still.webp"><img width="100%" src="docs/readme/gates.webp" alt="붉게 달아오른 금속 문 아홉 개가 검은 수면에서 차례로 솟아올라 거울처럼 식고, 마지막 문 뒤에서 세로 화면이 켜집니다"></picture></a></p>
+<p align="center"><a href="ARCHITECTURE.md">아키텍처</a> &nbsp;·&nbsp; <a href="MODELS.md">연결할 수 있는 모델</a> &nbsp;·&nbsp; <a href="system/skills/live-action-mv/SKILL.md">규칙 원문 보기</a></p>
 
-<p align="center"><sub>이 아홉 개의 문은 페이지를 위해 만든 3D 애니메이션이며, 워크플로로 찍은 화면이 아닙니다. 아래 숫자는 모두 실측값입니다.</sub></p>
+<p align="center"><sub>이 아홉 개의 문은 페이지를 위해 만든 3D 애니메이션이며, 워크플로로 찍은 화면이 아닙니다. 아래 숫자는 모두 실측값입니다. 연결된 문서와 매뉴얼, 명령 출력은 중국어로 되어 있습니다.</sub></p>
 
 <br>
 
@@ -149,7 +149,7 @@ Python을 따로 설치할 필요가 없고, 관리자 권한도 필요 없습�
 
 <p align="center">Issues에 글을 남기시거나, 제 프로필 페이지에서 WeChat을 찾아 주십시오. 중국어, 영어, 한국어 모두 괜찮습니다.</p>
 
-<p align="center"><a href="https://github.com/j0912hq7-Labs/NineGates-MV-Workflow-on-Tela/issues/new/choose"><b>Issues에 글 남기기</b></a> &nbsp;·&nbsp; <a href="https://j0912hq7-labs.github.io/j0912hq7-Labs/ko.html#contact">제 프로필 페이지</a></p>
+<p align="center"><a href="https://github.com/j0912hq7-Labs/NineGates-MV-Workflow-on-Tela/issues/new/choose"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-issue-ko-dark.svg"><img height="40" src="docs/readme/go-issue-ko-light.svg" alt="Issues에 글 남기기"></picture></a>&nbsp;&nbsp;<a href="https://j0912hq7-labs.github.io/j0912hq7-Labs/ko.html#contact"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-me-ko-dark.svg"><img height="40" src="docs/readme/go-me-ko-light.svg" alt="제 프로필 페이지"></picture></a></p>
 
 ---
 

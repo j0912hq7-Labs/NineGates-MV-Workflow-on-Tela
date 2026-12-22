@@ -10,7 +10,8 @@
 - 26 个 Python 工具和 `LMV.cmd`（`system/tools/`）；
 - 安装器、下载清单和安装器自测（`install/`、`install.cmd`）；
 - 定妆结构控制的补丁和构建记录（`patches/`）；
-- 页面上的标题图、图表和主视觉动画（`docs/readme/`）。
+- 页面上的标题图、图表和主视觉动画（`docs/readme/`）；
+- 官网：三种语言的页面、动画和字体子集（`docs/`）。
 
 **没有：**
 
@@ -28,8 +29,8 @@
 ## 三、我自己做的内容
 
 - **规则、手册、数据和工具。** 由我和 AI 助手一起写成。失败库 `failures.jsonl` 和入选记录 `golden.jsonl` 里的“用户原话”是我本人的话。人名、歌名、项目名都换成了代号。
-- **标题图和图表。** SVG 里的文字是轮廓路径，不带字体文件。字形来自 Geist（Vercel，SIL Open Font License 1.1）和 Noto Sans SC、Noto Sans KR（SIL Open Font License 1.1）。
-- **主视觉动画。** 九道金属门那段是我为页面做的三维动画，用 Blender 渲染，不是工作流拍出来的画面，也没有用到任何生成模型。
+- **标题图和图表。** SVG 里的文字是轮廓路径，不带字体文件。字形来自 Geist（Vercel，SIL Open Font License 1.1）和 Noto Sans SC、Noto Sans KR（SIL Open Font License 1.1）。官网的 `docs/fonts/` 带着这三种字体的子集，版权声明和许可全文在 [docs/fonts/OFL.txt](docs/fonts/OFL.txt)。
+- **主视觉动画。** 九道金属门升起、官网里穿过九道门，这两段都是我为页面做的三维动画，用 Blender 渲染，不是工作流拍出来的画面，也没有用到任何生成模型。
 
 ## 四、`patches/` 里的第三方代码
 
