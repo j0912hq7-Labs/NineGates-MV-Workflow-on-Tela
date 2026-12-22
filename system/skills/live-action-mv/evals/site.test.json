@@ -1,0 +1,31 @@
+{
+  "protected_drives": [
+    "C:",
+    "E:",
+    "F:"
+  ],
+  "no_read_drives": [
+    "E:",
+    "F:"
+  ],
+  "protected_dirs": [
+    "DEMO",
+    "Character_Assets",
+    "OldRig_A",
+    "OldRig_B",
+    "OldRig_C",
+    "oldskill-a",
+    "oldskill-b"
+  ],
+  "protected_substrings": [
+    "Character_Assets",
+    "lora_runs",
+    "chr_a01_hypertrain",
+    "chr_a01_run2_",
+    "chr_a01_h3img_5000",
+    "character_sets"
+  ],
+  "protected_prefixes": [
+    "SONG-"
+  ]
+}

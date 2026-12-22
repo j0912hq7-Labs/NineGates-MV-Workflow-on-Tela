@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lmv.local/schemas/7.0/approval.schema.json",
+  "title": "LMV Owner Approval, Delegation, Exception, or Revocation Record (approval.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "revokes",
+    "kind",
+    "project",
+    "shot",
+    "version",
+    "gate",
+    "scope",
+    "inputs",
+    "output",
+    "rules_version",
+    "quote",
+    "date",
+    "recorded_by"
+  ],
+  "properties": {
+    "id": {"type": "integer", "minimum": 1},
+    "revokes": {"type": ["integer", "null"], "minimum": 1},
+    "kind": {
+      "type": "string",
+      "enum": ["approval", "delegate", "exception", "revoke"]
+    },
+    "project": {"type": "string", "minLength": 1},
+    "shot": {"type": ["string", "null"]},
+    "version": {"type": ["integer", "string", "null"]},
+    "gate": {
+      "type": "string",
+      "anyOf": [
+        {
+          "enum": [
+            "方案",
+            "出图",
+            "出视频",
+            "入选",
+            "交付",
+            "代办",
+            "破例",
+            "撤销",
+            "分镜",
+            "灯光",
+            "舞台",
+            "舞台图",
+            "造型",
+            "造型单"
+          ]
+        },
+        {
+          "pattern": "^(?:[1-9]|①|②|③|④|⑤|⑥|⑦|⑧|⑨|(?:4|④|gate_?4|stage_?4):(?:全部|all|\\*|(?:分镜|灯光|舞台|舞台图|造型|造型单)(?:[,，/、+](?:分镜|灯光|舞台|舞台图|造型|造型单))*))$"
+        }
+      ]
+    },
+    "scope": {"type": "string", "minLength": 1},
+    "inputs": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^([0-9a-f]{64}|无文件)$"}
+    },
+    "output": {
+      "type": ["string", "null"],
+      "pattern": "^([0-9a-f]{64}|无文件)$"
+    },
+    "exception_item": {"type": ["string", "null"]},
+    "rules_version": {"type": "string", "minLength": 1},
+    "quote": {
+      "type": "string",
+      "minLength": 2,
+      "not": {
+        "enum": ["收到", "知道了", "ok", "OK", "好的收到"]
+      }
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    },
+    "recorded_by": {
+      "type": "string",
+      "enum": ["claude", "codex", "agy", "operator"]
+    }
+  }
+}

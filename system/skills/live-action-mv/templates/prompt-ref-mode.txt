@@ -1,0 +1,25 @@
+subject_definitions:
+<Subject 1> is the adult woman in <Picture 1>, with long dark hair parted in the centre and softly curled at the ends, healthy natural skin with fine pores, a short dark-green heavy wool jacket with a stand collar and four buttons, and a small silver ball stud on the upper cartilage of her own right ear.
+<Picture 1> is the first frame of [Shot 1], a chest-up frontal view of <Subject 1> in front of a matte white curved wall.
+<Audio 1> is the singing voice of <Subject 1> (S1) and is reused as the complete audio track.
+
+summary:
+[keyframe completion + reference generation + audio reuse] Starting from <Picture 1>, <Subject 1> lifts her eyes to the lens and sings one line of <Audio 1> in a single continuous chest-up shot on a dark curved stage.
+
+retention_analysis:
+<Subject 1> (appears in [Shot 1]): fully_preserved - her face, its left-right asymmetry, skin tone, hair, jacket and silver ear stud stay exactly as defined.
+<Picture 1> ([Shot 1] first frame): fully_preserved - the opening composition, pose and lighting are retained.
+<Audio 1>: fully_copy - <Audio 1> is reused 1:1 as the target video's complete final audio track.
+
+detailed_description:
+The target video is a live-action music-video shot with low-key stage lighting, deep natural blacks and realistic skin texture.
+[Shot 1] The shot begins from <Picture 1>, a chest-up frontal view of <Subject 1>, centred, seen from her own eye height, with both shoulders inside the frame, her chin slightly lowered and her gaze resting just below the lens. About four metres behind her, the matte white curved wall falls into shadow at its edges, and a row of vertical light strips on it glows a steady magenta. A hard, warm strip light above the left side of the frame draws a crisp shadow of her jaw along her neck. A large soft light on the right lifts the shadow half of her face just enough to show the skin. A cold light behind and above her traces a thin rim on her hair and on the shoulder seams of the wool jacket. The air on the stage is clear.
+Her eyes move first: the lids lift and her gaze travels up until it meets the lens. Her chin follows a moment later, and the inner ends of her brows rise slightly. She takes a short visible breath through parted lips, the collar lifts with it, and the loose hair at her temples stirs.
+<Subject 1> (S1) then sings the line reused from <Audio 1>, <d>[Korean] 이 줄에 확정된 가사 원문을 그대로 적는다.</d> Her mouth follows the voice syllable by syllable: the lips press fully together on each closed-lip consonant of the line, open tall on its long vowels, round on its rounded vowels, and relax where the voice pauses. Her jaw drops further on the stressed syllable, her cheeks lift with it, and the muscles of her neck tighten and release with the breath. On the stressed word she leans a few centimetres toward the lens; the collar shifts, and the curled ends of her hair swing forward over the shoulder seam and settle a moment after her body slows. The silver stud on her right ear catches the cold rim light once as her head tilts.
+As the phrase ends, her lips close softly, her eyes stay on the lens, she blinks once, and her chin drifts a little to the side while her breathing remains visible in her shoulders and her hair keeps a small, fading sway. The magenta strips and the warm key light keep the same position and colour from the first moment to the last. The camera holds a static shot while she moves.
+
+overall_soundscape:
+The copied ambience layer from <Audio 1> continues throughout the target video: only the soft breaths between the sung phrases.
+
+non_diegetic_music:
+N/A

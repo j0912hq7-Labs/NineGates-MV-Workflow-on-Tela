@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080">
+<!--
+  LMV 7.0 OpenFilm 确定性歌词与标题基底模板 (system/tools/openfilm/lyric_base.html)
+  硬规则 (Ch 8.3 & 8.5):
+  1. window.film.frame(t) 是时间 t 的纯函数：同一 t 永远画出同一帧，乱序寻帧与顺序渲染逐像素一致。
+  2. 禁用 CSS transition / @keyframes / setInterval / setTimeout / 声音 / 胶片颗粒（颗粒在 post.py 统一加）。
+  3. 字体按真实歌词全文本 await document.fonts.load(...) 预加载完成后再构建逐字/逐词节点，防首帧系统字体回退。
+  4. 显隐一律按整数帧号 [fStart, fEnd) 判定，片段结束时刻先提前 1 ms (0.001 s) 截断防毫秒四舍五入撞帧。
+  5. 画布每帧在 (fr % 8, 0) 绘制 1/255 (rgba(0,0,0,0.004)) 移动防残留像素，post.py 读入时清零 <= 2/255。
+  6. 文字缩放只用 transform，不动画 font-size；无空转漂浮/呼吸/发光脉冲；100% 本地离线，读 lyrics.json + audio.json + brand.json。
+  7. DOM 元素 id (lyric-cue-<id>, lyric-tok-<id>-<k>) 固定不变，保护 OpenFilm Studio overrides。
+-->
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+  }
+  #stage {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1920px;
+    height: 1080px;
+    transform-origin: 0 0;
+    overflow: hidden;
+    background: transparent;
+  }
+  #anti-ghost {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 16px;
+    height: 2px;
+    pointer-events: none;
+  }
+  #lyric-layer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .lyric-cue {
+    position: absolute;
+    white-space: pre-wrap;
+    visibility: hidden;
+    opacity: 0;
+    transform-origin: 0% 50%;
+    will-change: transform, opacity;
+    font-kerning: normal;
+    line-height: 1.24;
+    letter-spacing: 0.02em;
+  }
+  .lyric-mask {
+    display: inline-block;
+    overflow: hidden;
+    vertical-align: bottom;
+    padding-bottom: 0.08em;
+  }
+  .lyric-tok {
+    display: inline-block;
+    transform-origin: 50% 80%;
+    will-change: transform, opacity;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="anti-ghost" width="16" height="2"></canvas>
+  <div id="lyric-layer"></div>
+</div>
+<script type="module">
+const FALLBACK_BRAND = /*__BRAND_JSON__*/{
+  "project": "LMV-7.0",
+  "version": 1,
+  "fonts": {
+    "primary": { "family": "Pretendard", "weights": [500, 700] },
+    "secondary": { "family": "Source Han Sans", "weights": [400, 700] }
+  },
+  "palette": {
+    "base": "#0B1020",
+    "accent": "#E11D74",
+    "text_primary": "#F5F7FA"
+  },
+  "typography": {
+    "min_height_ratio": 0.04,
+    "entry_duration_s": [0.4, 0.6],
+    "impact_entry_duration_s": [0.12, 0.2],
+    "exit_duration_s": [0.2, 0.3],
+    "post_syllable_hold_max_s": 0.25,
+    "gap_clear_threshold_s": 0.4,
+    "stagger_per_char_ms": [30, 60],
+    "stagger_group_max_s": 0.5,
+    "idle_float_or_glow_pulse": false
+  },
+  "motion": {
+    "spring": { "stiffness": 240, "damping": 26, "mass": 1.0 }
+  },
+  "safe_zones": {
+    "horizontal_16x9": { "top": 0.06, "bottom": 0.08, "left": 0.06, "right": 0.06 },
+    "vertical_9x16": { "top": 0.10, "bottom": 0.20, "left": 0.06, "right": 0.12 }
+  }
+}/*__END_BRAND__*/;
+
+const FALLBACK_LYRICS = /*__LYRICS_JSON__*/{
+  "fps": 24,
+  "duration": 4.0,
+  "lang": "ko",
+  "width": 1920,
+  "height": 1080,
+  "cues": []
+}/*__END_LYRICS__*/;
+
+const FALLBACK_AUDIO = /*__AUDIO_JSON__*/{
+  "fps": 24,
+  "frames": []
+}/*__END_AUDIO__*/;
+
+async function loadLocalJson(relPath, fallback) {
+  try {
+    const resp = await fetch(relPath, { cache: 'no-store' });
+    if (resp && resp.ok) {
+      return await resp.json();
+    }
+  } catch (_) {
+    /* file:// 或未放同目录 JSON 时回退到内嵌数据，绝不发起任何外网请求 */
+  }
+  return fallback;
+}
+
+const [BRAND, LYRICS, AUDIO] = await Promise.all([
+  loadLocalJson('./brand.json', FALLBACK_BRAND),
+  loadLocalJson('./lyrics.json', FALLBACK_LYRICS),
+  loadLocalJson('./audio.json', FALLBACK_AUDIO),
+]);
+
+const FPS = Number(LYRICS.fps || AUDIO.fps || 24);
+const STAGE_W = Number(LYRICS.width || BRAND.width || 1920);
+const STAGE_H = Number(LYRICS.height || BRAND.height || 1080);
+const IS_VERTICAL = STAGE_H > STAGE_W;
+const DURATION = Math.max(1 / FPS, Number(LYRICS.duration || 4.0));
+
+document.documentElement.lang = String(LYRICS.lang || BRAND.lang || 'ko');
+
+const stageEl = document.getElementById('stage');
+const layerEl = document.getElementById('lyric-layer');
+const ghostCv = document.getElementById('anti-ghost');
+const ghostCtx = ghostCv.getContext('2d');
+
+stageEl.style.width = STAGE_W + 'px';
+stageEl.style.height = STAGE_H + 'px';
+
+function fitViewport() {
+  const kx = (window.innerWidth || STAGE_W) / STAGE_W;
+  const ky = (window.innerHeight || STAGE_H) / STAGE_H;
+  const k = Math.min(kx, ky) || 1;
+  stageEl.style.transform = 'scale(' + k + ')';
+}
+fitViewport();
+window.addEventListener('resize', fitViewport);
+
+const primaryFamily = ((BRAND.fonts || {}).primary || {}).family || 'Pretendard';
+const secondaryFamily = ((BRAND.fonts || {}).secondary || {}).family || 'Source Han Sans';
+const FONT_STACK = [
+  JSON.stringify(primaryFamily),
+  JSON.stringify(secondaryFamily),
+  '"Noto Sans CJK KR"',
+  '"Noto Sans KR"',
+  '"Source Han Sans SC"',
+  '"Malgun Gothic"',
+  '"Microsoft YaHei"',
+  'sans-serif',
+].join(', ');
+
+const PALETTE = Object.assign(
+  { base: '#0B1020', accent: '#E11D74', text_primary: '#F5F7FA' },
+  BRAND.palette || {},
+  LYRICS.palette || {}
+);
+
+const TYPO = Object.assign(
+  {
+    min_height_ratio: 0.04,
+    entry_duration_s: [0.4, 0.6],
+    impact_entry_duration_s: [0.12, 0.2],
+    exit_duration_s: [0.2, 0.3],
+    post_syllable_hold_max_s: 0.25,
+    gap_clear_threshold_s: 0.4,
+    stagger_per_char_ms: [30, 60],
+    stagger_group_max_s: 0.5,
+  },
+  BRAND.typography || {}
+);
+
+const SPRING_CFG = Object.assign(
+  { stiffness: 240, damping: 26, mass: 1.0 },
+  ((BRAND.motion || {}).spring) || {}
+);
+
+const SAFE = IS_VERTICAL
+  ? Object.assign({ top: 0.10, bottom: 0.20, left: 0.06, right: 0.12 }, ((BRAND.safe_zones || {}).vertical_9x16) || {})
+  : Object.assign({ top: 0.06, bottom: 0.08, left: 0.06, right: 0.06 }, ((BRAND.safe_zones || {}).horizontal_16x9) || {});
+
+const clamp = (x, lo = 0, hi = 1) => (x < lo ? lo : x > hi ? hi : x);
+const outCubic = (x) => { const u = clamp(x); return 1 - Math.pow(1 - u, 3); };
+const inCubic = (x) => { const u = clamp(x); return u * u * u; };
+const outQuint = (x) => { const u = clamp(x); return 1 - Math.pow(1 - u, 5); };
+
+/**
+ * 闭式欠阻尼/临界阻尼/过阻尼弹簧解析解：纯时间函数，无帧间积分状态，保证任意乱序 frame(t) 逐像素一致。
+ * 大字默认重阻尼（几乎不回弹，绝不超过 120% 过冲禁令）。
+ */
+function springEval(dt, stiffness = SPRING_CFG.stiffness, damping = SPRING_CFG.damping, mass = SPRING_CFG.mass) {
+  if (dt <= 0) return 0;
+  const w0 = Math.sqrt(Math.max(1e-6, stiffness / Math.max(1e-6, mass)));
+  const zeta = damping / (2 * Math.sqrt(Math.max(1e-6, stiffness * mass)));
+  let y;
+  if (zeta < 1 - 1e-4) {
+    const wd = w0 * Math.sqrt(1 - zeta * zeta);
+    y = 1 - Math.exp(-zeta * w0 * dt) * (Math.cos(wd * dt) + (zeta * w0 / wd) * Math.sin(wd * dt));
+  } else if (zeta <= 1 + 1e-4) {
+    y = 1 - Math.exp(-w0 * dt) * (1 + w0 * dt);
+  } else {
+    const s = Math.sqrt(zeta * zeta - 1);
+    const r1 = -w0 * (zeta - s);
+    const r2 = -w0 * (zeta + s);
+    y = 1 - (r2 * Math.exp(r1 * dt) - r1 * Math.exp(r2 * dt)) / (r2 - r1);
+  }
+  return clamp(y, 0, 1.18);
+}
+
+/**
+ * 收集全曲真实歌词字符，在构建分词节点前用真实歌词文本预加载全部字重 (8.3 第 3 条)。
+ */
+const rawCues = Array.isArray(LYRICS.cues) ? LYRICS.cues : [];
+const allLyricText = rawCues.map((c) => String(c.text || '')).join('') || 'LMV';
+if (document.fonts && typeof document.fonts.load === 'function') {
+  const specs = [];
+  for (const fam of [primaryFamily, secondaryFamily]) {
+    for (const wt of [400, 500, 700]) {
+      specs.push(wt + ' 96px ' + JSON.stringify(fam));
+    }
+  }
+  await Promise.allSettled(specs.map((sp) => document.fonts.load(sp, allLyricText)));
+  if (document.fonts.ready) {
+    await document.fonts.ready;
+  }
+}
+
+/**
+ * 拆分单元：有可靠逐词时间戳 (c.words) 时按真实词时间切分；否则按整码位（韩文保持完整音节块 U+AC00..U+D7A3，绝不拆成字母 Jamo！）。
+ * 没有逐词时间时绝不按字数平均分配唱词时刻 (8.5 第 2 条)。
+ */
+function splitTokens(cue) {
+  if (Array.isArray(cue.words) && cue.words.length > 0) {
+    return cue.words.map((w, idx) => ({
+      idx,
+      text: String(w.text ?? ''),
+      tStart: typeof w.start === 'number' ? w.start : null,
+      tEnd: typeof w.end === 'number' ? w.end : null,
+    }));
+  }
+  const chars = Array.from(String(cue.text || ''));
+  return chars.map((ch, idx) => ({ idx, text: ch, tStart: null, tEnd: null }));
+}
+
+function toFrameIndex(tSec) {
+  return Math.floor(tSec * FPS + 1e-6);
+}
+
+/**
+ * 计算整数帧半开区间 [fStart, fEnd)，并对原始结束时刻执行 1 ms (0.001 s) 提前截断 (8.3 四大坑 #3)，
+ * 同时执行唱完即走 (<= 0.25 s) 与句间 >= 0.4 s 气口清空规则 (8.5 第 4 条)。
+ */
+const compiledCues = [];
+for (let idx = 0; idx < rawCues.length; idx++) {
+  const c = rawCues[idx];
+  const cueId = String(c.id || ('line-' + String(idx + 1).padStart(3, '0')));
+  const t0 = Math.max(0, Number(c.start ?? c.t ?? 0));
+  let rawEnd = Number(c.end ?? (t0 + Number(c.duration ?? 1.5)));
+  if (typeof c.vocal_end === 'number' && !c.hold_reason) {
+    rawEnd = Math.min(rawEnd, c.vocal_end + Number(TYPO.post_syllable_hold_max_s || 0.25));
+  }
+  if (idx + 1 < rawCues.length) {
+    const nextStart = Number(rawCues[idx + 1].start ?? rawCues[idx + 1].t ?? Infinity);
+    if (nextStart - rawEnd >= Number(TYPO.gap_clear_threshold_s || 0.4) && !c.hold_reason) {
+      rawEnd = Math.min(rawEnd, nextStart - Number(TYPO.gap_clear_threshold_s || 0.4));
+    } else if (nextStart > t0) {
+      rawEnd = Math.min(rawEnd, nextStart);
+    }
+  }
+  // 片段边界提前 1 ms 结束，彻底消除 1/24 s 毫秒四舍五入重叠
+  const cutoffEnd = Math.max(t0 + 1 / FPS, rawEnd - 0.001);
+  const fStart = typeof c.start_frame === 'number' ? Math.trunc(c.start_frame) : Math.round(t0 * FPS);
+  const fEnd = typeof c.end_frame === 'number'
+    ? Math.max(fStart + 1, Math.trunc(c.end_frame))
+    : Math.max(fStart + 1, Math.round((cutoffEnd + 0.001) * FPS));
+
+  const styleKind = String(c.style || 'mask_rise');
+  const decorative = Boolean(c.decorative);
+  const minPx = Math.ceil(STAGE_H * Number(TYPO.min_height_ratio || 0.04));
+  const refShortEdge = Math.min(STAGE_H, STAGE_W * 9 / 16);
+  const fontSizePx = Math.max(minPx, Math.round(Number(c.size_ratio || 0.056) * refShortEdge));
+
+  // 安全区钳制：要读的歌词 100% 留在安全区内；装饰大字允许裁边 (8.5 第 5 条)
+  let normX = Number(c.x ?? 0.08);
+  let normY = Number(c.y ?? (IS_VERTICAL ? 0.72 : 0.80));
+  const align = String(c.align || 'left');
+  if (!decorative) {
+    normX = clamp(normX, SAFE.left, 1 - SAFE.right);
+    normY = clamp(normY, SAFE.top + fontSizePx / STAGE_H * 0.5, 1 - SAFE.bottom - fontSizePx / STAGE_H * 0.6);
+  }
+
+  const root = document.createElement('div');
+  root.id = 'lyric-cue-' + cueId;
+  root.className = 'lyric-cue';
+  root.dataset.style = styleKind;
+  root.style.fontFamily = FONT_STACK;
+  root.style.fontWeight = String(c.weight || 700);
+  root.style.fontSize = fontSizePx + 'px';
+  root.style.color = String(c.color || PALETTE.text_primary);
+
+  const maxAvailW = decorative
+    ? STAGE_W * 1.4
+    : Math.max(160, Math.floor((1 - SAFE.left - SAFE.right) * STAGE_W));
+  root.style.maxWidth = maxAvailW + 'px';
+  root.style.top = Math.round(normY * STAGE_H - fontSizePx * 0.5) + 'px';
+  if (align === 'center') {
+    root.style.left = Math.round(SAFE.left * STAGE_W) + 'px';
+    root.style.width = maxAvailW + 'px';
+    root.style.textAlign = 'center';
+    root.style.transformOrigin = '50% 50%';
+  } else if (align === 'right') {
+    root.style.right = Math.round(Math.max(SAFE.right, 1 - normX) * STAGE_W) + 'px';
+    root.style.textAlign = 'right';
+    root.style.transformOrigin = '100% 50%';
+  } else {
+    root.style.left = Math.round(normX * STAGE_W) + 'px';
+    root.style.textAlign = 'left';
+    root.style.transformOrigin = '0% 50%';
+  }
+
+  const tokens = splitTokens(c);
+  const tokEls = [];
+  for (const tok of tokens) {
+    const maskSpan = document.createElement('span');
+    maskSpan.className = 'lyric-mask';
+    const span = document.createElement('span');
+    span.id = 'lyric-tok-' + cueId + '-' + tok.idx;
+    span.className = 'lyric-tok';
+    span.textContent = tok.text;
+    if (styleKind === 'stroke_fill') {
+      span.style.webkitTextStroke = '2px ' + String(c.stroke_color || PALETTE.text_primary);
+    }
+    maskSpan.appendChild(span);
+    root.appendChild(maskSpan);
+    tokEls.push({ meta: tok, el: span });
+  }
+  layerEl.appendChild(root);
+
+  compiledCues.push({
+    id: cueId,
+    raw: c,
+    style: styleKind,
+    t0,
+    cutoffEnd,
+    fStart,
+    fEnd,
+    fontSizePx,
+    root,
+    tokEls,
+  });
+}
+
+const audioFrames = Array.isArray(AUDIO.frames) ? AUDIO.frames : [];
+function loudnessAtFrame(fr) {
+  if (!audioFrames.length) return 0;
+  const idx = clamp(fr, 0, audioFrames.length - 1);
+  const row = audioFrames[idx];
+  if (!row) return 0;
+  if (typeof row.rms_norm === 'number') return clamp(row.rms_norm, 0, 1);
+  if (typeof row.loudness === 'number') return clamp(row.loudness, 0, 1);
+  if (typeof row.rms === 'number') return clamp(row.rms * 2.5, 0, 1);
+  return 0;
+}
+
+function renderFrame(tRaw) {
+  const t = Math.max(0, Number(tRaw) || 0);
+  const fr = toFrameIndex(t);
+
+  // 可选 GSAP 时间线纯函数寻帧钩子 (8.3 第 2 条)
+  if (window.__lmvGsapTimeline && typeof window.__lmvGsapTimeline.seek === 'function') {
+    window.__lmvGsapTimeline.pause();
+    window.__lmvGsapTimeline.seek(t, false);
+  }
+
+  // OpenFilm 0.2.7 透明层残留修复：每帧先清空，再在 (fr % 8, 0) 画一个 1/255 不透明度的移动像素
+  ghostCtx.clearRect(0, 0, 16, 2);
+  ghostCtx.fillStyle = 'rgba(0,0,0,0.004)';
+  ghostCtx.fillRect(((fr % 8) + 8) % 8, 0, 1, 1);
+
+  const loud = loudnessAtFrame(fr);
+
+  for (const item of compiledCues) {
+    // 严格按整数帧显隐，且不跨过 1 ms 提前截断后的 fEnd
+    if (fr < item.fStart || fr >= item.fEnd || t > item.cutoffEnd) {
+      item.root.style.visibility = 'hidden';
+      item.root.style.opacity = '0';
+      continue;
+    }
+
+    item.root.style.visibility = 'visible';
+    const cueDurS = Math.max(1 / FPS, (item.fEnd - item.fStart) / FPS);
+    const localS = Math.max(0, (fr - item.fStart) / FPS);
+    const remS = Math.max(0, (item.fEnd - 1 - fr) / FPS);
+
+    const entryDur = item.style === 'impact_slam' ? 0.16 : 0.45;
+    const exitDur = 0.24;
+    const exitAlpha = remS < exitDur ? outCubic(remS / exitDur) : 1;
+
+    // 整行容器变换：只用 transform 缩放，绝不改 font-size，且无任何空转呼吸/漂浮 (8.5 第 8 条)
+    let lineScale = 1;
+    let lineTx = 0;
+    let lineAlpha = exitAlpha;
+
+    if (item.style === 'impact_slam') {
+      const sp = springEval(localS, 320, 34, 1.0);
+      lineScale = 1.30 - 0.30 * clamp(sp, 0, 1);
+      lineAlpha = Math.min(exitAlpha, outQuint(localS / Math.max(0.08, entryDur * 0.6)));
+    } else if (item.style === 'loudness_scale') {
+      // 8.5 #14 & 8.6：响度驱动缩放上限 3%–6%
+      const amp = clamp(Number(item.raw.loudness_amp ?? 0.045), 0.0, 0.06);
+      lineScale = 1 + amp * loud;
+      lineAlpha = Math.min(exitAlpha, outCubic(localS / entryDur));
+    } else if (item.style === 'marquee') {
+      // 8.5 #11：跑马灯为唯一允许匀速的类型
+      const pLinear = clamp(localS / cueDurS);
+      lineTx = (0.35 - 0.70 * pLinear) * STAGE_W;
+    } else {
+      lineAlpha = Math.min(exitAlpha, outCubic(localS / entryDur));
+    }
+
+    item.root.style.opacity = clamp(lineAlpha).toFixed(4);
+    item.root.style.transform = 'translate3d(' + lineTx.toFixed(2) + 'px, 0px, 0px) scale(' + lineScale.toFixed(4) + ')';
+
+    const nTok = Math.max(1, item.tokEls.length);
+    const perTokDelay = Math.min(0.045, Number(TYPO.stagger_group_max_s || 0.5) / nTok);
+
+    for (let k = 0; k < nTok; k++) {
+      const { meta, el } = item.tokEls[k];
+      if (item.style === 'karaoke_fill') {
+        // 同一行不混叠砸字与逐词变色 (8.5 第 3 条)；无逐词时间时整句点亮，不按字数平均猜
+        const active = meta.tStart !== null ? (t >= meta.tStart) : true;
+        el.style.color = active ? String(item.raw.accent_color || PALETTE.accent) : String(item.raw.color || PALETTE.text_primary);
+        el.style.opacity = '1';
+        el.style.transform = 'translate3d(0px, 0px, 0px)';
+      } else if (item.style === 'stroke_fill') {
+        const dt = Math.max(0, localS - k * perTokDelay);
+        const fillP = outCubic(dt / 0.35);
+        el.style.color = fillP >= 0.99 ? String(item.raw.color || PALETTE.text_primary) : 'transparent';
+        el.style.opacity = clamp(0.35 + 0.65 * fillP).toFixed(4);
+        el.style.transform = 'translate3d(0px, 0px, 0px)';
+      } else if (item.style === 'stacked_poster' && k > 0) {
+        const dt = Math.max(0, localS - k * perTokDelay);
+        const u = outCubic(dt / 0.36);
+        el.style.opacity = u.toFixed(4);
+        el.style.transform = 'translate3d(0px, ' + ((1 - u) * 28).toFixed(2) + 'px, 0px) scale(0.40)';
+      } else if (item.style === 'mask_rise') {
+        const dt = Math.max(0, localS - k * perTokDelay);
+        const u = outCubic(dt / 0.38);
+        const yOff = (1 - u) * item.fontSizePx * 1.05;
+        el.style.opacity = u.toFixed(4);
+        el.style.transform = 'translate3d(0px, ' + yOff.toFixed(2) + 'px, 0px)';
+      } else {
+        el.style.opacity = '1';
+        el.style.transform = 'translate3d(0px, 0px, 0px)';
+      }
+    }
+  }
+}
+
+window.film = {
+  duration: DURATION,
+  frame(t) {
+    renderFrame(t);
+  },
+};
+
+renderFrame(0);
+</script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lmv.local/schemas/7.0/cues.schema.json",
+  "title": "LMV Optional SFX Edition Cue Sheet (cues.json)",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sfx"],
+      "properties": {
+        "fps": {"type": "integer", "const": 24},
+        "sample_rate": {"type": "integer", "const": 48000},
+        "max_true_peak_dbtp": {"type": "number", "maximum": -1.0},
+        "sfx": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/sfx_cue"}
+        }
+      }
+    },
+    {
+      "type": "array",
+      "items": {"$ref": "#/$defs/sfx_cue"}
+    }
+  ],
+  "$defs": {
+    "sfx_cue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "peak_frame",
+        "event",
+        "file",
+        "peak_offset_s",
+        "gain_db",
+        "pan",
+        "highpass_hz"
+      ],
+      "properties": {
+        "peak_frame": {"type": "integer", "minimum": 0},
+        "event": {"type": "string", "minLength": 1},
+        "file": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "license": {"type": "string", "minLength": 1},
+        "peak_offset_s": {"type": "number", "minimum": 0.0},
+        "gain_db": {"type": "number", "maximum": 0.0},
+        "pan": {"type": "number", "minimum": -1.0, "maximum": 1.0},
+        "highpass_hz": {"type": "number", "minimum": 0.0},
+        "pitch_cents": {"type": "number", "minimum": -200.0, "maximum": 200.0}
+      }
+    }
+  }
+}

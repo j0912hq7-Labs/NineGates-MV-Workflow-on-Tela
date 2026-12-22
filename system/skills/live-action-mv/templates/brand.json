@@ -1,0 +1,68 @@
+{
+  "project": "DEMO-R1",
+  "version": 1,
+  "style_string": "live-action music video shot, low-key stage lighting, deep natural blacks, healthy natural skin with fine pores and slight tone variation, real fabric folds",
+  "fonts": {
+    "primary": {
+      "family": "Pretendard",
+      "weights": [500, 700],
+      "license": "OFL-1.1",
+      "license_file": "assets/fonts/Pretendard/OFL.txt",
+      "release_ok": "可"
+    },
+    "secondary": {
+      "family": "Source Han Sans",
+      "weights": [400, 700],
+      "license": "OFL-1.1",
+      "license_file": "assets/fonts/SourceHanSans/OFL.txt",
+      "release_ok": "可"
+    }
+  },
+  "palette": {
+    "base": "#0B1020",
+    "accent": "#E11D74",
+    "text_primary": "#F5F7FA",
+    "true_black_floor_delta_255_max": 2
+  },
+  "typography": {
+    "min_height_ratio": 0.04,
+    "entry_duration_s": [0.4, 0.6],
+    "impact_entry_duration_s": [0.12, 0.2],
+    "exit_duration_s": [0.2, 0.3],
+    "post_syllable_hold_max_s": 0.25,
+    "gap_clear_threshold_s": 0.4,
+    "stagger_per_char_ms": [30, 60],
+    "stagger_group_max_s": 0.5,
+    "idle_float_or_glow_pulse": false
+  },
+  "motion": {
+    "spring": {
+      "stiffness": 240,
+      "damping": 26,
+      "mass": 1.0
+    },
+    "max_lyric_styles_per_mv": 6
+  },
+  "safe_zones": {
+    "horizontal_16x9": {
+      "top": 0.06,
+      "bottom": 0.08,
+      "left": 0.06,
+      "right": 0.06
+    },
+    "vertical_9x16": {
+      "top": 0.10,
+      "bottom": 0.20,
+      "left": 0.06,
+      "right": 0.12
+    }
+  },
+  "ai_disclosure": {
+    "enabled": true,
+    "text": "AI 生成",
+    "min_short_edge_ratio": 0.05,
+    "min_height_px_1080p": 54,
+    "min_frames_24fps": 48,
+    "placement": ["intro_corner", "outro_corner"]
+  }
+}

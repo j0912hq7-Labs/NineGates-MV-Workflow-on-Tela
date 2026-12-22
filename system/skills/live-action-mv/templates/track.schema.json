@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lmv.local/schemas/7.0/track.schema.json",
+  "title": "LMV Point, Planar, and Camera Tracking Data (track.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "time",
+    "origin",
+    "unit",
+    "rotation",
+    "points",
+    "planes",
+    "camera"
+  ],
+  "properties": {
+    "shot": {"type": "string", "minLength": 1},
+    "time": {"type": "string", "minLength": 1},
+    "origin": {"type": "string", "minLength": 1},
+    "unit": {"type": "string", "minLength": 1},
+    "rotation": {"type": "string", "minLength": 1},
+    "points": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "keys"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "keys": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["t", "x", "y", "conf"],
+              "properties": {
+                "t": {"type": "number", "minimum": 0.0},
+                "x": {"type": "number"},
+                "y": {"type": "number"},
+                "conf": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                "scale": {"type": "number", "exclusiveMinimum": 0.0},
+                "rot": {"type": "number"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "planes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "order", "keys"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "order": {"type": "string", "minLength": 1},
+          "keys": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["t", "xy", "conf"],
+              "properties": {
+                "t": {"type": "number", "minimum": 0.0},
+                "xy": {
+                  "type": "array",
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "items": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": {"type": "number"}
+                  }
+                },
+                "conf": {"type": "number", "minimum": 0.0, "maximum": 1.0}
+              }
+            }
+          }
+        }
+      }
+    },
+    "camera": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["space", "keys"],
+      "properties": {
+        "space": {"type": "string", "minLength": 1},
+        "solve_error_px": {"type": "number", "minimum": 0.0},
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["t", "pos", "euler_deg", "lens_mm"],
+            "properties": {
+              "t": {"type": "number", "minimum": 0.0},
+              "pos": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {"type": "number"}
+              },
+              "euler_deg": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {"type": "number"}
+              },
+              "lens_mm": {"type": "number", "exclusiveMinimum": 0.0}
+            }
+          }
+        }
+      }
+    }
+  }
+}

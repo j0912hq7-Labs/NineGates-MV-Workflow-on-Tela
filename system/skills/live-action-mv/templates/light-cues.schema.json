@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lmv.local/schemas/7.0/light-cues.schema.json",
+  "title": "LMV Stage Lighting Cue Sheet (light-cues.json)",
+  "type": "array",
+  "minItems": 1,
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "frame",
+      "section",
+      "cues",
+      "ramp_in_frames",
+      "ramp_out_frames",
+      "flash"
+    ],
+    "properties": {
+      "frame": {"type": "integer", "minimum": 0},
+      "section": {"type": "string", "minLength": 1},
+      "cues": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": {"type": "string", "minLength": 1}
+      },
+      "ramp_in_frames": {"type": "integer", "minimum": 1},
+      "ramp_out_frames": {"type": "integer", "minimum": 1},
+      "flash": {"type": "boolean"}
+    }
+  }
+}

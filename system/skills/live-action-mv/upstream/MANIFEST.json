@@ -1,0 +1,70 @@
+{
+  "version": "7.0.0-draft",
+  "snapshot_date": "2026-12-20",
+  "note": "只记网址、字节数和 SHA-256；原文请到上游仓库读，本仓库不转载。",
+  "files": [
+    {
+      "file": "skills_tela_SKILL.md",
+      "bytes": 12240,
+      "sha256": "09dc34f43936ba6aec2e6d85a1f5c74eeab26f7e650b75382c72587f7f844ccd",
+      "upstream_url": "https://github.com/sfumato-ai/tela/blob/v0.5.25/skills/tela/SKILL.md",
+      "snapshot_date": "2026-12-20"
+    },
+    {
+      "file": "skills_tela_models_minimax-h3.md",
+      "bytes": 34249,
+      "sha256": "9fe92aedafa381512186c18eed763810f41b625bfd069dde8200f1f48ddafdda",
+      "upstream_url": "https://github.com/sfumato-ai/tela/blob/v0.5.25/skills/tela/models/minimax-h3.md",
+      "snapshot_date": "2026-12-20"
+    },
+    {
+      "file": "skills_tela_tasks_upscale.md",
+      "bytes": 8535,
+      "sha256": "a46e9091ec00505bfd014af61df17b7ae18e88d1e63dfe1fa8dbd1761bcffb92",
+      "upstream_url": "https://github.com/sfumato-ai/tela/blob/v0.5.25/skills/tela/tasks/upscale.md",
+      "snapshot_date": "2026-12-20"
+    },
+    {
+      "file": "skills_tela_tasks_minimax-h3_v2v-edit.md",
+      "bytes": 10646,
+      "sha256": "bac0fba8126dc241561b151f93b442238870e88726731e786c4dd35211282232",
+      "upstream_url": "https://github.com/sfumato-ai/tela/blob/v0.5.25/skills/tela/tasks/minimax-h3/v2v-edit.md",
+      "snapshot_date": "2026-12-20"
+    },
+    {
+      "file": "cli_v0525.md",
+      "bytes": 121897,
+      "sha256": "ca788018dce154573b9e8d437788373e935f09150dd8ed46b3bb9320b9deb2f8",
+      "upstream_url": "https://github.com/sfumato-ai/tela/blob/v0.5.25/docs/cli.md",
+      "snapshot_date": "2026-12-20"
+    },
+    {
+      "file": "h3_skill_prompt.md",
+      "bytes": 2623,
+      "sha256": "a7000443588ca3f145e3b3fd8900f14e0325dc460bd811268fac89a9dc8e56d0",
+      "upstream_url": "https://github.com/MiniMax-AI/MiniMax-H3/blob/main/skills/h3-prompt-writing/SKILL.md",
+      "snapshot_date": "2026-12-20"
+    },
+    {
+      "file": "h3_ref_prompt.md",
+      "bytes": 23553,
+      "sha256": "1e574f356716ad55612247ffb7bbccbcdb484ad96599d63c7dca1af186b1fab7",
+      "upstream_url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_ref_en.md",
+      "snapshot_date": "2026-12-20"
+    },
+    {
+      "file": "h3_base_prompt.md",
+      "bytes": 15773,
+      "sha256": "2cfebc096a6e08370f288d468d90b60f7f9bcb938f94bf090816e910e48e75fc",
+      "upstream_url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/docs/VIDEO_PROMPT_WRITING_GUIDE_base_en.md",
+      "snapshot_date": "2026-12-20"
+    },
+    {
+      "file": "h3_skill_mv.md",
+      "bytes": 14423,
+      "sha256": "a2c0904632e8db52d2ffdcbaa21208331efd7447b9f34185e7a63a408ae0c848",
+      "upstream_url": "https://github.com/MiniMax-AI/MiniMax-H3/blob/main/skills/music-video-subtitle-generator/SKILL.md",
+      "snapshot_date": "2026-12-20"
+    }
+  ]
+}

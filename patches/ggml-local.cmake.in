@@ -1,0 +1,5 @@
+
+add_library(ggml INTERFACE)
+target_include_directories(ggml INTERFACE "@BUILD_ROOT@/ggml/include" "@BUILD_ROOT@/ggml/src")
+target_compile_definitions(ggml INTERFACE GGML_SHARED GGML_BACKEND_SHARED GGML_BACKEND_DL GGML_MAX_NAME=160)
+target_link_libraries(ggml INTERFACE "@BUILD_ROOT@/ggml.lib" "@BUILD_ROOT@/ggml-base.lib")

@@ -1,0 +1,251 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lmv.local/schemas/7.0/shot.schema.json",
+  "title": "LMV Shot Specification (shot.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "version",
+    "license_tier",
+    "why",
+    "time",
+    "camera",
+    "action",
+    "singing",
+    "light",
+    "look",
+    "set",
+    "props",
+    "jewelry_expected",
+    "continuity",
+    "motion_in",
+    "motion_out",
+    "post",
+    "recipe",
+    "reseed_max",
+    "risk",
+    "fallback"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "license_tier": {
+      "type": "string",
+      "enum": ["internal", "release"]
+    },
+    "why": {
+      "type": "string",
+      "minLength": 2
+    },
+    "time": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "edit_in_frame",
+        "edit_in_sample",
+        "edit_out_sample",
+        "edit_frames",
+        "head",
+        "tail",
+        "gen_frames",
+        "drive_start_sample"
+      ],
+      "properties": {
+        "edit_in_frame": {"type": "integer", "minimum": 0},
+        "edit_in_sample": {"type": "integer", "minimum": 0},
+        "edit_out_sample": {"type": "integer", "minimum": 1},
+        "edit_frames": {"type": "integer", "minimum": 1},
+        "head": {"type": "integer", "minimum": 0},
+        "tail": {"type": "integer", "minimum": 0},
+        "gen_frames": {"type": "integer", "minimum": 39, "maximum": 243},
+        "drive_start_sample": {"type": "integer", "minimum": 0}
+      }
+    },
+    "camera": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "size",
+        "lens_mm",
+        "sensor_mm",
+        "distance_m",
+        "aperture_f",
+        "position",
+        "move",
+        "post_move",
+        "eye_px_expected"
+      ],
+      "properties": {
+        "size": {"type": "string", "minLength": 1},
+        "lens_mm": {"type": "number", "exclusiveMinimum": 0},
+        "sensor_mm": {"type": "number", "exclusiveMinimum": 0},
+        "distance_m": {"type": "number", "exclusiveMinimum": 0},
+        "aperture_f": {"type": "number", "exclusiveMinimum": 0},
+        "position": {"type": "string", "minLength": 1},
+        "move": {"type": "string", "minLength": 1},
+        "post_move": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["k_from", "k_to"],
+          "properties": {
+            "k_from": {"type": "number", "exclusiveMinimum": 0},
+            "k_to": {"type": "number", "exclusiveMinimum": 0},
+            "deg_from": {"type": "number"},
+            "deg_to": {"type": "number"},
+            "dx_from": {"type": "number"},
+            "dx_to": {"type": "number"},
+            "dy_from": {"type": "number"},
+            "dy_to": {"type": "number"}
+          }
+        },
+        "eye_px_expected": {"type": ["number", "null"], "minimum": 0}
+      }
+    },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verb", "to", "prepare_s", "burst_s", "release_s"],
+      "properties": {
+        "verb": {"type": "string", "minLength": 1},
+        "to": {"type": "string", "minLength": 1},
+        "prepare_s": {"type": "number", "minimum": 0},
+        "burst_s": {"type": "number", "minimum": 0},
+        "release_s": {"type": "number", "minimum": 0}
+      }
+    },
+    "singing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["on", "lyric_id", "closures"],
+      "properties": {
+        "on": {"type": "boolean"},
+        "lyric_id": {"type": ["string", "null"]},
+        "closures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["syllable", "frame"],
+            "properties": {
+              "syllable": {"type": "string", "minLength": 1},
+              "frame": {"type": "integer", "minimum": 0}
+            }
+          }
+        }
+      }
+    },
+    "light": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "fill", "rim", "practicals", "haze", "black", "colors"],
+      "properties": {
+        "key": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["id", "look"],
+          "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "look": {"type": "string", "minLength": 1}
+          }
+        },
+        "fill": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["id", "look"],
+          "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "look": {"type": "string", "minLength": 1}
+          }
+        },
+        "rim": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["id", "look"],
+          "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "look": {"type": "string", "minLength": 1}
+          }
+        },
+        "practicals": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        },
+        "haze": {"type": "string", "minLength": 1},
+        "black": {"type": "string", "minLength": 1},
+        "colors": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "look": {"type": "string", "minLength": 1},
+    "set": {"type": "string", "minLength": 1},
+    "props": {
+      "type": "array",
+      "items": {
+        "type": ["string", "object"]
+      }
+    },
+    "jewelry_expected": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "enum": ["看得见", "遮挡", "不入画", "看不清"]
+      }
+    },
+    "continuity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "time_and_key",
+        "order",
+        "axis",
+        "props",
+        "action_from_previous",
+        "hands"
+      ],
+      "properties": {
+        "time_and_key": {"type": "string", "minLength": 1},
+        "order": {"type": "string", "minLength": 1},
+        "axis": {"type": "string", "minLength": 1},
+        "props": {"type": "string", "minLength": 1},
+        "action_from_previous": {"type": "string", "minLength": 1},
+        "hands": {"type": "string", "minLength": 1}
+      }
+    },
+    "motion_in": {"type": "string", "minLength": 1},
+    "motion_out": {"type": "string", "minLength": 1},
+    "post": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["clean_plate", "matte", "screen", "track", "text_behind"],
+      "properties": {
+        "clean_plate": {"type": "boolean"},
+        "matte": {"type": "boolean"},
+        "screen": {"type": ["string", "null"]},
+        "track": {"type": ["string", "null"]},
+        "text_behind": {"type": "boolean"}
+      }
+    },
+    "recipe": {
+      "type": "string",
+      "enum": ["T0", "T1", "T2", "T2'", "T3", "T4", "T5", "T6"]
+    },
+    "reseed_max": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2
+    },
+    "risk": {"type": "string", "minLength": 1},
+    "fallback": {"type": "string", "minLength": 1}
+  }
+}

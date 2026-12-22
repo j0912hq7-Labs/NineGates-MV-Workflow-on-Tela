@@ -1,0 +1,14 @@
+[
+  {
+    "frame": 1200,
+    "section": "副歌一",
+    "cues": {
+      "KEY": "提亮",
+      "BEAM-A": "全开，扇形",
+      "WALL": "换品红"
+    },
+    "ramp_in_frames": 4,
+    "ramp_out_frames": 10,
+    "flash": false
+  }
+]

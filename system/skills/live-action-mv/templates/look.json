@@ -1,0 +1,60 @@
+{
+  "id": "LOOK-02",
+  "used_in": [
+    "副歌一",
+    "副歌三"
+  ],
+  "garment": {
+    "type": "短外套加百褶裙",
+    "silhouette": "上窄下展",
+    "length": "裙到大腿中段"
+  },
+  "fabric": {
+    "look": "厚呢，哑光",
+    "motion": "沉，落得快"
+  },
+  "structure": {
+    "collar": "立领",
+    "sleeve": "长袖两只",
+    "closure": "前排四粒扣",
+    "seams": "肩线清楚"
+  },
+  "color": {
+    "main": "墨绿",
+    "pattern": "无"
+  },
+  "legs_and_shoes": {
+    "socks": "黑色过膝袜",
+    "shoes": "黑色短靴，方头"
+  },
+  "hair": {
+    "length": "过肩",
+    "part": "中分",
+    "ends": "微卷",
+    "tie": "散下"
+  },
+  "makeup": {
+    "eyes": "棕色细眼线",
+    "lips": "玫瑰色，半哑光",
+    "skin": "健康通透，可见细毛孔，不油",
+    "sweat": "无"
+  },
+  "nails": "短，裸色",
+  "fixed_jewelry": [
+    "右耳上耳骨银球",
+    "左腕银链",
+    "右手无名指银素圈"
+  ],
+  "forbidden": [
+    "多袖",
+    "变短",
+    "换色",
+    "新增耳钉"
+  ],
+  "reference_roles": {
+    "face": "母图",
+    "garment": "无人物的服装图",
+    "pose": "骨架图"
+  },
+  "approved": null
+}

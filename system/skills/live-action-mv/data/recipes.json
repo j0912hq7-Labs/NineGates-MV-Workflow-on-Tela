@@ -1,0 +1,789 @@
+{
+  "version": "7.0.0",
+  "video": {
+    "engine": "tela",
+    "tela_version": "0.5.25",
+    "default_profile": "base16",
+    "default_tier": "T2",
+    "common": {
+      "fps": 24,
+      "frame_formula": "17k+5",
+      "min_frames": 39,
+      "max_single_frames": 226,
+      "max_deliver_shot_frames": 240,
+      "checkpoint": "video.h3",
+      "text_encoder": "text.shared8",
+      "plato_key": "text.plato",
+      "video_vae": "video.vae",
+      "audio_vae": "sound.vae",
+      "latent_upscaler": "up.3d",
+      "quant": {
+        "dit": "int8",
+        "text": "int8",
+        "vae_video_dec": "int8"
+      },
+      "audio_drive": {
+        "mode": "forced",
+        "sample_rate": 32000,
+        "channels": 2,
+        "codec": "pcm_s16le"
+      },
+      "audio_master": {
+        "sample_rate": 48000,
+        "channels": 2,
+        "codec": "pcm_s24le"
+      },
+      "raw_pix_fmt": "yuv444p",
+      "raw_crf": 12,
+      "gpu_limit_pct_default": 100,
+      "vram_budget_gb_default": 8,
+      "ram_budget_gb_default": 28,
+      "single_speed_lora_max": 1
+    },
+    "profiles": {
+      "base16": {
+        "tier": "T2",
+        "role": "production",
+        "deliverable": true,
+        "steps": 16,
+        "sampler": "euler",
+        "cfg": 1.0,
+        "shift": "12/3",
+        "lora": "",
+        "knots": "",
+        "knots_count": 0,
+        "split": [
+          12,
+          4
+        ],
+        "split_s1": 12,
+        "split_s2": 4,
+        "allowed_modes": [
+          "direct",
+          "x2",
+          "split",
+          "super"
+        ]
+      },
+      "base25": {
+        "tier": "T2_prime",
+        "role": "candidate",
+        "deliverable": true,
+        "steps": 25,
+        "sampler": "euler",
+        "cfg": 1.0,
+        "shift": "6/3",
+        "legacy_pipeline_shift": "12/3",
+        "lora": "",
+        "knots": "",
+        "knots_count": 0,
+        "split": [
+          20,
+          5
+        ],
+        "split_s1": 20,
+        "split_s2": 5,
+        "allowed_modes": [
+          "direct",
+          "x2",
+          "split"
+        ],
+        "experiment": "V2"
+      },
+      "pika6": {
+        "tier": "T0",
+        "role": "production",
+        "previz_only": true,
+        "deliverable": false,
+        "steps": 6,
+        "sampler": "lcm",
+        "cfg": 1.0,
+        "shift": "12/3",
+        "lora": "speed.pika6",
+        "lora_arg": "1.0:fold",
+        "knots": "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0",
+        "knots_count": 7,
+        "split": [
+          4,
+          2
+        ],
+        "split_s1": 4,
+        "split_s2": 2,
+        "allowed_modes": [
+          "direct",
+          "x2",
+          "split"
+        ]
+      },
+      "any4": {
+        "tier": "T0",
+        "role": "production",
+        "previz_only": true,
+        "deliverable": false,
+        "steps": 4,
+        "sampler": "euler",
+        "cfg": 1.0,
+        "shift": "12/3",
+        "lora": "speed.any4",
+        "lora_arg": "1.0:fold",
+        "knots": "1.0,0.968944,0.905660,0.705882,0.0",
+        "knots_count": 5,
+        "split": null,
+        "split_s1": 0,
+        "split_s2": 0,
+        "allowed_modes": [
+          "direct",
+          "x2"
+        ]
+      },
+      "light8": {
+        "tier": "T1",
+        "role": "production",
+        "deliverable": true,
+        "steps": 8,
+        "sampler": "euler",
+        "cfg": 1.0,
+        "shift": "6/3",
+        "alt_shift_without_knots": "12/3",
+        "lora": "speed.light8",
+        "lora_arg": "1.0:fold",
+        "knots": "1.0,0.976744,0.947368,0.909091,0.857143,0.782609,0.666667,0.461538,0.0",
+        "knots_count": 9,
+        "split": [
+          6,
+          2
+        ],
+        "split_s1": 6,
+        "split_s2": 2,
+        "allowed_modes": [
+          "direct",
+          "x2",
+          "split"
+        ],
+        "experiment": "V6"
+      },
+      "turbo8": {
+        "tier": "T1",
+        "role": "production",
+        "deliverable": true,
+        "steps": 8,
+        "sampler": "euler",
+        "cfg": 1.0,
+        "shift": "12/3",
+        "lora": "speed.hd8",
+        "lora_arg": "1.0:fold",
+        "knots": "",
+        "knots_count": 0,
+        "split": [
+          6,
+          2
+        ],
+        "split_s1": 6,
+        "split_s2": 2,
+        "allowed_modes": [
+          "direct",
+          "x2",
+          "split"
+        ]
+      },
+      "lite4": {
+        "tier": "isolated",
+        "role": "isolated",
+        "deliverable": false,
+        "steps": 4,
+        "sampler": "euler",
+        "cfg": 1.0,
+        "shift": "12/3",
+        "lora": "speed.r4",
+        "lora_arg": "1.0:fold",
+        "knots": "",
+        "knots_count": 0,
+        "split": null,
+        "split_s1": 0,
+        "split_s2": 0,
+        "allowed_modes": [
+          "direct",
+          "x2"
+        ]
+      }
+    },
+    "modes": {
+      "direct": {
+        "base_size": [
+          960,
+          544
+        ],
+        "raw_size": [
+          960,
+          544
+        ],
+        "crop": {
+          "width": 960,
+          "height": 540,
+          "x": 0,
+          "y": 2
+        },
+        "final_size": [
+          960,
+          540
+        ]
+      },
+      "x2": {
+        "base_size": [
+          960,
+          544
+        ],
+        "raw_size": [
+          1920,
+          1088
+        ],
+        "upscaler_spec": "x2",
+        "crop": {
+          "width": 1920,
+          "height": 1080,
+          "x": 0,
+          "y": 4
+        },
+        "final_size": [
+          1920,
+          1080
+        ]
+      },
+      "split": {
+        "base_size": [
+          960,
+          544
+        ],
+        "raw_size": [
+          1920,
+          1088
+        ],
+        "crop": {
+          "width": 1920,
+          "height": 1080,
+          "x": 0,
+          "y": 4
+        },
+        "final_size": [
+          1920,
+          1080
+        ]
+      },
+      "super": {
+        "base_size": [
+          1152,
+          672
+        ],
+        "raw_size": [
+          2304,
+          1344
+        ],
+        "crop": {
+          "width": 2304,
+          "height": 1296,
+          "x": 0,
+          "y": 24
+        },
+        "downscale": {
+          "width": 1920,
+          "height": 1080,
+          "filter": "lanczos"
+        },
+        "final_size": [
+          1920,
+          1080
+        ],
+        "allowed_profiles": [
+          "base16"
+        ]
+      }
+    },
+    "tiers": {
+      "T0": {
+        "name": "预演 (Previz)",
+        "deliverable": false,
+        "profiles": [
+          "pika6",
+          "any4"
+        ],
+        "default_combo": {
+          "profile": "pika6",
+          "mode": "split",
+          "split": [
+            4,
+            2
+          ],
+          "knots_count": 7
+        },
+        "fast_combo": {
+          "profile": "any4",
+          "mode": "direct",
+          "knots_count": 5
+        }
+      },
+      "T1": {
+        "name": "日产 (Daily Medium / Transition)",
+        "deliverable": true,
+        "profiles": [
+          "light8",
+          "turbo8"
+        ],
+        "default_combo": {
+          "profile": "light8",
+          "mode": "split",
+          "split": [
+            6,
+            2
+          ],
+          "shift": "6/3",
+          "knots_count": 9
+        },
+        "alt_combo": {
+          "profile": "turbo8",
+          "mode": "split",
+          "split": [
+            6,
+            2
+          ],
+          "shift": "12/3"
+        },
+        "experiment": "V6"
+      },
+      "T2": {
+        "name": "母版现行 (Production Master)",
+        "deliverable": true,
+        "role": "production",
+        "profile": "base16",
+        "mode": "split",
+        "steps": 16,
+        "sampler": "euler",
+        "shift": "12/3",
+        "cfg": 1.0,
+        "split": [
+          12,
+          4
+        ],
+        "base_size": [
+          960,
+          544
+        ],
+        "raw_size": [
+          1920,
+          1088
+        ],
+        "final_size": [
+          1920,
+          1080
+        ]
+      },
+      "T2_prime": {
+        "name": "母版候选 (Candidate Master)",
+        "deliverable": true,
+        "role": "candidate",
+        "profile": "base25",
+        "mode": "split",
+        "steps": 25,
+        "sampler": "euler",
+        "shift": "6/3",
+        "cfg": 1.0,
+        "split": [
+          20,
+          5
+        ],
+        "experiment": "V2"
+      },
+      "T3": {
+        "name": "英雄镜候选 (Hero Shot)",
+        "deliverable": true,
+        "role": "candidate",
+        "profile": "base25",
+        "mode": "direct",
+        "steps": 25,
+        "sampler": "euler",
+        "cfg_candidates": [
+          1.0,
+          4.5
+        ],
+        "optional_guidance": "zero-star,tcfg,norm=1.0",
+        "forbid_windowing": true,
+        "experiment": "V5"
+      },
+      "T4": {
+        "name": "超采 (Oversampled Wide / Full-Body)",
+        "deliverable": true,
+        "role": "production",
+        "profile": "base16",
+        "mode": "super",
+        "steps": 16,
+        "sampler": "euler",
+        "shift": "12/3",
+        "split": [
+          12,
+          4
+        ],
+        "base_size": [
+          1152,
+          672
+        ],
+        "raw_size": [
+          2304,
+          1344
+        ],
+        "crop_size": [
+          2304,
+          1296
+        ],
+        "crop_offset": [
+          0,
+          24
+        ],
+        "final_size": [
+          1920,
+          1080
+        ],
+        "downscale_filter": "lanczos"
+      },
+      "T5": {
+        "name": "远景补脸 (Wide-Shot Facefix Second Pass)",
+        "deliverable": true,
+        "role": "candidate",
+        "second_pass_only": true,
+        "requires": [
+          "canvas",
+          "mask",
+          "facefix"
+        ],
+        "mask_params": {
+          "grow": 8,
+          "feather": 12
+        },
+        "denoise": 0.65,
+        "denoise_range": [
+          0.55,
+          0.65
+        ],
+        "max_union_bbox_ratio": 0.35,
+        "face_reference": "anchor.head-flat",
+        "face_reference_size": "max",
+        "optional_crop_render_size": "0.50mp",
+        "forbidden_flags": [
+          "--first-frame",
+          "--last-frame",
+          "--pins",
+          "--latent-upscaler",
+          "--spectral",
+          "--controlnet",
+          "--remake"
+        ],
+        "experiment": "V7"
+      },
+      "T6": {
+        "name": "长镜头 (Long-Take >107 Frames)",
+        "deliverable": true,
+        "role": "candidate",
+        "min_frames_exclusive": 107,
+        "base_size": [
+          960,
+          544
+        ],
+        "routes": [
+          {
+            "id": "relayvsr_x2",
+            "mode": "direct_then_pixel_upscaler",
+            "upscaler": "relayvsr:x2",
+            "note": "Tela Windows open issue #485 on very long clips"
+          },
+          {
+            "id": "refine_windowed",
+            "mode": "latent_refine_windowed",
+            "latent_upscaler": "up.3d:x2:denoise=0.45",
+            "denoise_range": [
+              0.4,
+              0.5
+            ],
+            "cfg": 1.0,
+            "multistep_window_blend": "pin"
+          },
+          {
+            "id": "taomate_refvsr",
+            "mode": "taomate_refvsr",
+            "steps": 2,
+            "denoise": 0.5,
+            "requires_download": true
+          }
+        ],
+        "experiment": "V8"
+      }
+    }
+  },
+  "still": {
+    "workflow": "4-pass",
+    "passes_order": [
+      "structure",
+      "wardrobe",
+      "identity",
+      "local"
+    ],
+    "trigger_token": "chr_a01_woman",
+    "sole_face_reference": "anchor.head-flat",
+    "canvases": {
+      "full_body": {
+        "landscape": [
+          2752,
+          1536
+        ],
+        "portrait": [
+          1536,
+          2752
+        ]
+      },
+      "half_or_close": {
+        "landscape": [
+          2048,
+          1152
+        ],
+        "portrait": [
+          1152,
+          2048
+        ]
+      },
+      "multiple_of": 32,
+      "forbid_full_body_at_2048x1152": true
+    },
+    "downscale": {
+      "target_landscape": [
+        960,
+        544
+      ],
+      "target_portrait": [
+        544,
+        960
+      ],
+      "filter": "lanczos",
+      "pre_crop_to_match_aspect": {
+        "2752x1536": {
+          "crop_total_x_px": 42,
+          "cropped_size": [
+            2710,
+            1536
+          ],
+          "target": [
+            960,
+            544
+          ]
+        },
+        "1536x2752": {
+          "crop_total_y_px": 42,
+          "cropped_size": [
+            1536,
+            2710
+          ],
+          "target": [
+            544,
+            960
+          ]
+        },
+        "2048x1152": {
+          "crop_total_x_px": 16,
+          "cropped_size": [
+            2032,
+            1152
+          ],
+          "target": [
+            960,
+            544
+          ]
+        },
+        "1152x2048": {
+          "crop_total_y_px": 16,
+          "cropped_size": [
+            1152,
+            2032
+          ],
+          "target": [
+            544,
+            960
+          ]
+        }
+      },
+      "record_both_full_and_downscaled_sha256": true
+    },
+    "passes": {
+      "structure": {
+        "step_index": 1,
+        "binary": "sd.q21fun",
+        "lib_dir_asset": "sd",
+        "diffusion_model": "image.qwen21",
+        "controlnet": "image.control.qwen21fun",
+        "vae": "image.texture",
+        "llm": "text.shared8",
+        "lora": "image.id3250",
+        "face_reference": "anchor.head-flat",
+        "control_input": "single_channel_pose_or_depth_ppm_p6_8bit_padded",
+        "env": {
+          "LMV_Q21_POSE_GAIN": "1.0",
+          "LMV_Q21_FULL_UNTIL": "0.001",
+          "LMV_Q21_FADE_UNTIL": "0"
+        },
+        "model_args": "qwen_image_2_1_prefix_cache=false",
+        "steps": 40,
+        "cfg_scale": 1.0,
+        "sampling_method": "euler",
+        "allowed_changes": "full_frame",
+        "gate": [
+          "single_person",
+          "limb_count",
+          "finger_count",
+          "shoe_ground_contact"
+        ],
+        "experiment": "I9"
+      },
+      "wardrobe": {
+        "step_index": 2,
+        "binary": "sd",
+        "diffusion_model": "image.qwen21",
+        "vae": "image.texture",
+        "llm": "text.shared8",
+        "adapter_name": "qwen-image-2.1-outfit-swap",
+        "adapter_installed": false,
+        "lora_strength": 1.0,
+        "steps": 25,
+        "cfg_scale": 1.0,
+        "sampling_method": "euler",
+        "inputs": [
+          "pass1_person_image",
+          "garment_only_image_no_person"
+        ],
+        "prompt_template": "Dress the person in image 1 in the <garment> shown in image 2. Keep their face, hair, hands, pose and the background exactly the same.",
+        "allowed_changes": "wardrobe_and_shoes_only",
+        "skippable_when": "close_up_without_visible_wardrobe",
+        "experiment": "I10"
+      },
+      "identity": {
+        "step_index": 3,
+        "binary": "sd",
+        "diffusion_model": "image.qwen21",
+        "vae": "image.texture",
+        "llm": "text.shared8",
+        "lora": "image.id3250",
+        "face_reference": "anchor.head-flat",
+        "trigger_face_width_lt_px": 260,
+        "crop_upscale_face_width_px": 450,
+        "strength_candidates": [
+          0.5,
+          0.6,
+          0.75
+        ],
+        "composite": "feather_paste_back",
+        "allowed_changes": "head_and_neck_only",
+        "rollback_conditions": [
+          "identity_hold",
+          "face_position_shift",
+          "hairline_ear_neck_seam",
+          "owner_reject"
+        ],
+        "experiment": "I5"
+      },
+      "local": {
+        "step_index": 4,
+        "binary": "sd",
+        "diffusion_model": "image.qwen21",
+        "vae": "image.texture",
+        "llm": "text.shared8",
+        "mode": "masked_inpaint",
+        "strength": 0.6,
+        "targets": [
+          "hands",
+          "feet_and_shoes",
+          "accessories"
+        ],
+        "allowed_changes": "inside_mask_only",
+        "preserve_outside_mask": true,
+        "experiment": "I11"
+      }
+    }
+  },
+  "lip_sync": {
+    "benchmark_style": "c",
+    "experiment": "V13",
+    "drive_audio": {
+      "source_stem": "dry_lead_vocal_no_bleed",
+      "sample_rate": 32000,
+      "channels": 2,
+      "codec": "pcm_s16le",
+      "latent_step_samples": 800,
+      "latent_hz": 40,
+      "sample_formula": "frames * 32000 / 24",
+      "max_sample_error": 1,
+      "instrumental_gap_fill": "digital_zero_samples",
+      "log_assertion": "audio_refs count=1 mode=forced per sampling stage"
+    },
+    "shot_constraints": {
+      "single_lyric_line_per_shot": true,
+      "min_eye_px_1080p": 80,
+      "bilabial_tolerance_frames": 1,
+      "bilabial_tolerance_ms": 42,
+      "forbid_speed_change": true,
+      "forbid_reverse": true,
+      "forbid_dissolve": true,
+      "forbid_mic_at_mouth_when_silent": true
+    },
+    "styles": {
+      "a": {
+        "id": "a",
+        "name": "甲",
+        "role": "candidate",
+        "cli_audio_args": [
+          "--audio",
+          "drive.wav"
+        ],
+        "creates_audio_tag": false,
+        "require_audio_tag_in_prompt": false,
+        "forbid_audio_tag_in_prompt": true,
+        "require_speaker_s1": false,
+        "require_verbatim_lyric_d_tag": false,
+        "prompt_rule": "不写 <Audio 1>、(S1) 或 <d>；直接描述嘴唇与人声严格同步，并写出闭唇辅音、长元音、圆唇与换气的可见动作",
+        "basis": "Tela docs/minimax-h3.md: --audio <path> forced mode does not create <Audio 1> token for Qwen3-VL"
+      },
+      "b": {
+        "id": "b",
+        "name": "乙",
+        "role": "candidate",
+        "cli_audio_args": [
+          "--ref",
+          "drive.wav",
+          "--audio",
+          "forced"
+        ],
+        "creates_audio_tag": true,
+        "require_audio_tag_in_prompt": true,
+        "forbid_audio_tag_in_prompt": false,
+        "require_speaker_s1": false,
+        "require_verbatim_lyric_d_tag": false,
+        "retention_tag": "fully_copy",
+        "prompt_rule": "写 <Subject 1> 跟随 <Audio 1> 对口型；不写 (S1)，不写 <d> 歌词原文",
+        "basis": "Tela character-swap audio-reuse control baseline"
+      },
+      "c": {
+        "id": "c",
+        "name": "丙（官方写法）",
+        "role": "benchmark_default",
+        "cli_audio_args": [
+          "--ref",
+          "drive.wav",
+          "--audio",
+          "forced"
+        ],
+        "creates_audio_tag": true,
+        "require_audio_tag_in_prompt": true,
+        "forbid_audio_tag_in_prompt": false,
+        "require_speaker_s1": true,
+        "require_verbatim_lyric_d_tag": true,
+        "retention_tag": "fully_copy",
+        "dialogue_tag_format": "<d>[<Language>] <锁定歌词原文逐字一致></d>",
+        "prompt_rule": "<Audio 1> 标 fully_copy；画面内人物演唱写 <Subject 1> (S1)，并将锁定歌词原文一字不改放入 <d>[Korean] ...</d>",
+        "basis": "MiniMax H3 Official Prompt Writing Guide 5.4 & Tela general singing rule"
+      }
+    }
+  }
+}

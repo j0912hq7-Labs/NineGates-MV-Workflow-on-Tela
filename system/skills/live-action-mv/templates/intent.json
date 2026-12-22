@@ -1,0 +1,88 @@
+{
+  "project": "DEMO-R1",
+  "version": 1,
+  "license_tier": "internal",
+  "target_regions": [
+    "internal_local"
+  ],
+  "rights_confirmed": {
+    "composition_and_lyrics": "待确认",
+    "master_recording": "待确认",
+    "model_release_chain": "internal_only"
+  },
+  "character": "CHR-A01",
+  "identity_anchor": {
+    "registry_key": "anchor.head-flat",
+    "path": "assets/characters/CHR-A01/canon/CANON-HEAD-FLAT.png",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000008"
+  },
+  "thesis": "她从背光阴影里第一次抬眼直视镜头，整座弧形舞台的光随她的呼吸张开。",
+  "visual_motif": "哑光白弧形天幕上的竖向灯条由暗蓝切入品红，随主唱视线逐段点亮。",
+  "signature_moment": {
+    "shot": "S03",
+    "description": "副歌第一句正面胸上特写，身后立体冷白光束切穿轻烟，人物遮罩分离前后光层。"
+  },
+  "look_direction": [
+    "LOOK-01 主歌：炭灰极简针织，冷侧窗光",
+    "LOOK-02 副歌：墨绿立领短外套配百褶裙与黑色方头短靴"
+  ],
+  "cover_plan": {
+    "source_look": "LOOK-02",
+    "horizontal_4k": [
+      3840,
+      2160
+    ],
+    "vertical_4k": [
+      2160,
+      3840
+    ],
+    "title_zone": "右上安全区内，避开双眼与右耳银球钉，由图形层排版"
+  },
+  "section_arc": [
+    {
+      "section": "主歌一",
+      "audience_sees": "单侧硬光下的克制呼吸与低眉起唱",
+      "added_vs_previous": "建立空间黑位与人物左右不对称配饰锚点"
+    },
+    {
+      "section": "副歌一",
+      "audience_sees": "正面直视镜头演唱，背墙灯条切换品红，身后光束展开",
+      "added_vs_previous": "仅在副歌出现的扇形摇头光束与品红强调色"
+    }
+  ],
+  "score_matrix": {
+    "sections": [
+      "主歌一",
+      "副歌一"
+    ],
+    "colors": [
+      "深蓝 + 暖白硬边",
+      "深蓝 + 品红强调色"
+    ],
+    "lighting": [
+      "单侧硬条光 + 弱柔补",
+      "主光提亮 + 扇形背光束"
+    ],
+    "shot_sizes": [
+      "半身 / 特写交替",
+      "胸上英雄镜 / 全身舞台交替"
+    ],
+    "formation": [
+      "单人定点微移",
+      "单人中心位向前一步"
+    ],
+    "looks": [
+      "LOOK-01",
+      "LOOK-02"
+    ],
+    "vfx": [
+      "无",
+      "身后立体光束（遮罩分层）"
+    ],
+    "typography": [
+      "底边靠左克制逐句词",
+      "鼓回来切入节拍大字（不压脸）"
+    ]
+  },
+  "approved_quote": null
+}

@@ -1,0 +1,315 @@
+{
+  "version": 1,
+  "default": "standard",
+  "video": {
+    "standard": "video.h3"
+  },
+  "assets": {
+    "video.h3": {
+      "path": "assets/models/tela/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+      "sha256": "9255f52b6677845ad238f20dfaafa94727053694127ab7f255c048f0f9365779",
+      "bytes": 20970379616,
+      "source": "Comfy-Org/MiniMax-H3",
+      "license": "MiniMax H3 Community License (excludes EU/UK/KR/US)",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "video.control": {
+      "path": "assets/models/tela/model_patches/minimax_h3_fun_controlnet_union_2.0_pruned_int8_convrot.safetensors",
+      "sha256": "890af58bb350f0c2f6c409b1c67ea8f4196654297d037769b72de1e6f504c612",
+      "bytes": 4531220608,
+      "source": "Comfy-Org/MiniMax-H3 (model_patches; upstream alibaba-pai)",
+      "license": "MiniMax H3 Community License (excludes EU/UK/KR/US)",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "video.vae": {
+      "path": "assets/models/tela/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+      "sha256": "52a2c8c73583c86e4f41cdcce3a6ad0ea562987bc0bf3d60a0cef5f5c8e60c0e",
+      "bytes": 2811065184,
+      "source": "Comfy-Org/MiniMax-H3",
+      "license": "MiniMax H3 Community License (excludes EU/UK/KR/US)",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "sound.vae": {
+      "path": "assets/models/tela/vae/minimax_h3_audio_vae_fp32.safetensors",
+      "sha256": "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48",
+      "bytes": 605254808,
+      "source": "Comfy-Org/MiniMax-H3",
+      "license": "MiniMax H3 Community License (excludes EU/UK/KR/US)",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "speed.pika6": {
+      "path": "assets/models/tela/loras/pika_h3_flex_ref2va_v1_bf16.safetensors",
+      "sha256": "de3745ceb7d8d5c20898dd8fa3a05f1c0b00089ccd55297b2a8bab95c766b0e0",
+      "bytes": 1956172304,
+      "source": "Comfy-Org/MiniMax-H3 (upstream Pika-Labs/Pika-H3-Flex)",
+      "license": "MiniMax H3 Community License (excludes EU/UK/KR/US)",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "speed.any4": {
+      "path": "assets/models/tela/loras/anyflow2_h3_ref2va_33b_4step_bf16.safetensors",
+      "sha256": "edd7064a18d9d491be483fae8474800cd3d9a60ef6295c9b2d46493448251262",
+      "bytes": 2781163424,
+      "source": "sfumato-ai/AnyFlow2-H3-safetensors",
+      "license": "Apache-2.0",
+      "release_ok": "可",
+      "role": "production"
+    },
+    "speed.light8": {
+      "path": "assets/models/tela/loras/minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
+      "sha256": "e56863a7524e0300729cbb7b64cc8b548d90698c1abbf7d83898b0122fbe1e81",
+      "bytes": 1956193000,
+      "source": "lightx2v/Minimax-h3-Turbo",
+      "license": "MiniMax H3 Community License (excludes EU/UK/KR/US)",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "up.3d": {
+      "path": "assets/models/tela/latent_upscale_models/minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors",
+      "sha256": "043e5a48e161610ef6c3ea974645220354d06fa618abca15f76d084812eb55c2",
+      "bytes": 690592672,
+      "source": "LBH-123-AI/Minimax_h3_latent_Upscaler",
+      "license": "Apache-2.0",
+      "release_ok": "可",
+      "role": "production"
+    },
+    "image.texture": {
+      "path": "assets/models/still/vae/texture_fix_vae_for_qwen_image_2.1_bf16.safetensors",
+      "sha256": "36f56608b02077a50a08ea3dbcdb88351298ceba49948f41f9f87186378e6908",
+      "bytes": 675509688,
+      "source": "madebyollin/texture-fix-vae-for-qwen-image-2.1",
+      "license": "待核",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "image.qwen21": {
+      "path": "assets/models/still/diffusion_models/qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors",
+      "sha256": "90ad49ec21d9477f8ae4f976ba9a9a5d97b8c4248b813eae2cc214a2f50f490e",
+      "bytes": 7256791144,
+      "source": "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized",
+      "license": "Qwen Research License (research/eval only)",
+      "release_ok": "不可",
+      "role": "production"
+    },
+    "text.shared8": {
+      "path": "assets/models/tela/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+      "sha256": "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f",
+      "bytes": 9350798360,
+      "source": "sfumato-ai/tela (Qwen3-VL 8B INT8 ConvRot)",
+      "license": "待核",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "image.stock": {
+      "path": "assets/models/still/vae/qwen_image_2.1_vae_bf16.safetensors",
+      "sha256": "bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9",
+      "bytes": 675509688,
+      "source": "Qwen/Qwen-Image-2.1 (official VAE)",
+      "license": "Qwen Research License (research/eval only)",
+      "release_ok": "不可",
+      "role": "production"
+    },
+    "text.plato": {
+      "path": "assets/models/tela/plato_keys/qwen3vl_8b_to_h3_32b_ridge.safetensors",
+      "sha256": "a6f785d9ea219da6afff681029672d595da376ff27d046b00ae96dc811f60cc3",
+      "bytes": 83981564,
+      "source": "sfumato-ai/tela-showcase (plato-keys)",
+      "license": "待核",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "ffmpeg": {
+      "path": "system/media/bin/ffmpeg.exe",
+      "sha256": "589e50b766d251afdf181dd664d40bd94407e200b019989fd7468c7d118a28d0",
+      "bytes": 227823104,
+      "source": "FFmpeg 9.0.2-full (local system/media/bin)",
+      "license": "GPL/LGPL tool (output unaffected)",
+      "release_ok": "可",
+      "role": "production"
+    },
+    "ffprobe": {
+      "path": "system/media/bin/ffprobe.exe",
+      "sha256": "02264dfa4f56baaa31e443ece8aa16d397f6b008200e7fd184d22b9009e75fd3",
+      "bytes": 227621376,
+      "source": "FFmpeg 9.0.2-full (local system/media/bin)",
+      "license": "GPL/LGPL tool (output unaffected)",
+      "release_ok": "可",
+      "role": "production"
+    },
+    "tela": {
+      "path": "system/tela/0.5.25/bin/tela.exe",
+      "sha256": "d378aa03c41a07035e04fa95a7c7cc46e068c85c053a404e2f60ffe382fcd00d",
+      "bytes": 136782848,
+      "source": "sfumato-ai/tela@v0.5.25 (cu134)",
+      "license": "BUSL-1.1 (<$1M Total Finances free)",
+      "release_ok": "可",
+      "role": "production"
+    },
+    "sd": {
+      "path": "system/still/da36a8e/sd-cli.exe",
+      "sha256": "c446d9ce6316cfcf2c8105e18264134ad43ba8135008058a14c712bdf92aaa41",
+      "bytes": 1986560,
+      "source": "leejet/stable-diffusion.cpp@da36a8e152bca4e6fcf10a9c11af5445082b1067",
+      "license": "MIT",
+      "release_ok": "可",
+      "role": "production"
+    },
+    "mp": {
+      "path": "system/qc/mediapipe/face_landmarker.task",
+      "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+      "bytes": 3758596,
+      "source": "Google MediaPipe (face_landmarker.task)",
+      "license": "待核",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "r50": {
+      "path": "system/qc/models/w600k_r50.onnx",
+      "sha256": "4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43",
+      "bytes": 174383860,
+      "source": "InsightFace buffalo_l (w600k_r50.onnx)",
+      "license": "InsightFace Non-Commercial Research Only",
+      "release_ok": "不可",
+      "role": "production"
+    },
+    "det": {
+      "path": "system/qc/models/det_10g.onnx",
+      "sha256": "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
+      "bytes": 16923827,
+      "source": "InsightFace buffalo_l (det_10g.onnx)",
+      "license": "InsightFace Non-Commercial Research Only",
+      "release_ok": "不可",
+      "role": "production"
+    },
+    "r100": {
+      "path": "system/qc/models/glintr100.onnx",
+      "sha256": "a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60",
+      "bytes": 260694151,
+      "source": "fal/AuraFace-v1 (glintr100.onnx)",
+      "license": "Apache-2.0",
+      "release_ok": "可",
+      "role": "production"
+    },
+    "image.id3250": {
+      "path": "assets/models/still/loras/chr_a01_id3250.safetensors",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000009",
+      "bytes": 0,
+      "source": "你自己训练的角色 LoRA（可选）：登记后自动填写",
+      "license": "取决于底模许可，以及训练图来源方的条款",
+      "release_ok": "不可",
+      "role": "production"
+    },
+    "anchor.body-3q-left": {
+      "path": "assets/characters/CHR-A01/canon/CANON-BODY-3Q-LEFT.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "anchor.body-3q-right": {
+      "path": "assets/characters/CHR-A01/canon/CANON-BODY-3Q-RIGHT.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "anchor.body-front": {
+      "path": "assets/characters/CHR-A01/canon/CANON-BODY-FRONT.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "anchor.body-upper": {
+      "path": "assets/characters/CHR-A01/canon/CANON-BODY-UPPER.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000007",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "anchor.head-flat": {
+      "path": "assets/characters/CHR-A01/canon/CANON-HEAD-FLAT.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "speed.r4": {
+      "path": "assets/models/tela/loras/pika_h3_flex_turbo_4step_ref2va_lite_r32.safetensors",
+      "sha256": "c9482ccfffd2580b57a0b994035a94379afa97bc97dc0b05b5753e8ab906b9bd",
+      "bytes": 310189392,
+      "source": "Pika-Labs/Pika-H3-Flex-Turbo-LoRA",
+      "license": "MiniMax H3 Derived (HF other, 待核)",
+      "release_ok": "待核",
+      "role": "isolated"
+    },
+    "speed.hd8": {
+      "path": "assets/models/tela/loras/pika_h3_flex_turbo_8step_hd_ref2va.safetensors",
+      "sha256": "dfe46d972408d1094053ff1f30c720bf16176ec334962009767ab0fff29e6de2",
+      "bytes": 3912311400,
+      "source": "Pika-Labs/Pika-H3-Flex-Turbo-LoRA",
+      "license": "MiniMax H3 Derived (HF other, 待核)",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "anchor.body-left90": {
+      "path": "assets/characters/CHR-A01/canon/CANON-BODY-LEFT90.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "anchor.body-right90": {
+      "path": "assets/characters/CHR-A01/canon/CANON-BODY-RIGHT90.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "anchor.body-back": {
+      "path": "assets/characters/CHR-A01/canon/CANON-BODY-BACK.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "role": "production"
+    },
+    "image.control.qwen21fun": {
+      "path": "assets/models/still/controlnet/Qwen-Image-2.1-Fun-Controlnet-Union.safetensors",
+      "sha256": "65d6b66d734da9e7ff5ef04e7db3a133553a52a3f29a7fcb3e9cce8fa21dcfcd",
+      "bytes": 7550979904,
+      "source": "alibaba-pai/Qwen-Image-2.1-Fun-Controlnet-Union@8a470201",
+      "license": "Qwen Research License",
+      "release_ok": "不可",
+      "role": "production"
+    },
+    "sd.q21fun": {
+      "path": "system/still/q21fun/sd-cli.exe",
+      "sha256": "35b06c863c4f6164806140b2182c10d27c0ca606c9d5625f3bb8c789a7c26c10",
+      "bytes": 67109376,
+      "source": "leejet/stable-diffusion.cpp@da36a8e + local qwen21-union.patch (system/still/q21fun/sources/build-info.json)",
+      "license": "MIT",
+      "release_ok": "可",
+      "role": "production"
+    }
+  }
+}

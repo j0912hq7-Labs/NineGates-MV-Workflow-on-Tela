@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lmv.local/schemas/7.0/handoff.schema.json",
+  "title": "LMV Cross-Client Handoff Entry Schema (handoff/*.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "revision",
+    "previous_sha256",
+    "host",
+    "summary",
+    "next_step",
+    "recorded_utc"
+  ],
+  "properties": {
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "previous_sha256": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "host": {
+      "type": "string",
+      "minLength": 1
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "next_step": {
+      "type": "string",
+      "minLength": 1
+    },
+    "recorded_utc": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T"
+    },
+    "rules_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": ["string", "object"]
+      }
+    },
+    "passed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "failed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "waiting_on": {
+      "type": ["string", "null"]
+    },
+    "chosen": {
+      "type": ["string", "null"]
+    },
+    "rationale": {
+      "type": ["string", "null"]
+    },
+    "unverified": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "stop_kind": {
+      "type": "string",
+      "enum": ["none", "strike_3", "tool_limit_verified", "blocker"]
+    },
+    "retry_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3
+    }
+  }
+}

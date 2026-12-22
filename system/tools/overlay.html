@@ -1,0 +1,246 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!--
+  live-action-mv 动效与特效叠加层（OpenFilm 页面，背景透明）。
+  用途：S11。mvkit 把 output/storyboard/cues.json 里 implement 为 overlay 的提示连同色板、拍点写进下面的 DATA，
+  再用 `openfilm render --alpha` 渲染成带透明通道的 WebM，由 Concat 或 ffmpeg 叠到画面最上层。
+  协议：window.film = { duration, frame(t) }，画面只由 t 决定（粒子位置用编号的哈希，不用随机数）。
+  只画「加上去」的图形：闪、漏光、扫光、角标、暗角、遮幅、粒子、节拍刻度、片名、强调词、画框、冲击线、边框辉光。
+  不画字幕（字幕在交付时由 ffmpeg 烧录）。
+-->
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+  #stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; overflow: hidden; }
+  canvas { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+  .txt { position: absolute; white-space: nowrap; color: #fff; opacity: 0; will-change: opacity, transform;
+         font-family: "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", "Microsoft YaHei", "Yu Gothic", "Segoe UI", Arial, sans-serif; font-weight: 700; letter-spacing: 0.04em;
+         text-shadow: 0 2px 18px rgba(0,0,0,.55); }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" width="1920" height="1080"></canvas><div id="texts"></div></div>
+<script type="module">
+const DATA = /*__OVERLAY_JSON__*/{"fps":24,"duration":10,"period":0.5,"palette":{"primary":"#2A3550","secondary":"#C9D4F0","accent":"#FF6B9A","shadow":"#0B0F1A"},
+  "beats":[],"texts":{"title":"TITLE","artist":"ARTIST","hook":""},"cues":[]}/*__END__*/;
+
+document.documentElement.lang = DATA.lang || '';      // 歌词语言：浏览器按它选汉字的字形（同一个码位在中、日、韩文里写法不同）
+// 舞台宽固定 1920，高按成片画幅（16:9 时就是 1080）：各渲染器按 W、H 归一，非 16:9 的成片也铺满整个画面
+const W = 1920, H = Math.round(W * (DATA.height || 1080) / (DATA.width || 1920));
+const stage = document.getElementById('stage'), cv = document.getElementById('c');
+stage.style.height = H + 'px'; cv.style.height = H + 'px';
+let SC = 1;                      // 画布位图相对舞台的倍数：成片比 1920 宽时按整数倍放大，线条与颗粒不发虚
+const fit = () => {
+  const k = Math.min(innerWidth / W, innerHeight / H) || 1; stage.style.transform = 'scale(' + k + ')';
+  const s = Math.max(1, Math.ceil(k - 1e-6));
+  if (cv.width !== W * s || cv.height !== H * s) { cv.width = W * s; cv.height = H * s; }
+  SC = s;
+};
+fit(); addEventListener('resize', fit);
+const g = cv.getContext('2d');
+const PAL = Object.assign({ white: '#FFFFFF' }, DATA.palette || {});
+const colorOf = c => (c && PAL[c]) || (c && c[0] === '#' ? c : '#FFFFFF');
+const rgba = (hex, a) => { const h = hex.replace('#', ''); return 'rgba(' + parseInt(h.slice(0, 2), 16) + ',' + parseInt(h.slice(2, 4), 16) + ',' + parseInt(h.slice(4, 6), 16) + ',' + Math.max(0, Math.min(1, a)).toFixed(4) + ')'; };
+const clamp = x => x < 0 ? 0 : x > 1 ? 1 : x;
+const EASE = {
+  linear: x => x, inQuad: x => x * x, outQuad: x => 1 - (1 - x) * (1 - x), inOutQuad: x => x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2,
+  inCubic: x => x * x * x, outCubic: x => 1 - Math.pow(1 - x, 3), inOutCubic: x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2,
+  inExpo: x => x === 0 ? 0 : Math.pow(2, 10 * x - 10), outExpo: x => x === 1 ? 1 : 1 - Math.pow(2, -10 * x), outQuint: x => 1 - Math.pow(1 - x, 5),
+  outBack: x => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }, inOutSine: x => -(Math.cos(Math.PI * x) - 1) / 2,
+};
+const ez = (n, x) => (EASE[n] || EASE.outCubic)(clamp(x));
+const hash = n => { let x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+// 包络：起（约 1/8 时长，至少 1 帧）后落；p 为提示内的进度 0..1。
+// 起的那一段按「已经过了一帧」来算：提示的第一帧（就是拍点那一帧）已经有画面，硬击不会晚一帧才出现。
+function env(c, p) {
+  const one = 1 / (DATA.fps * Math.max(c.duration, 1e-3));
+  const a = Math.max(one, 0.12);
+  return p < a ? ez(c.easing_in, (p + one) / a) : 1 - ez(c.easing_out, (p - a) / (1 - a));
+}
+function beatPhase(t) {          // 距上一拍的进度 0..1（没有拍点表时按周期）
+  const b = DATA.beats || [];
+  if (!b.length) return (t / (DATA.period || 0.5)) % 1;
+  let lo = 0, hi = b.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (b[m] <= t) lo = m; else hi = m - 1; }
+  const a = b[lo], n = lo + 1 < b.length ? b[lo + 1] : a + (DATA.period || 0.5);
+  return t < a ? 0 : clamp((t - a) / (n - a));
+}
+const R = {
+  flash(c, p, k) { const q = c.params || {}; g.fillStyle = rgba(colorOf(q.color || 'white'), (q.peak_alpha ?? 0.35) * k * env(c, p)); g.fillRect(0, 0, W, H); },
+  light_leak(c, p, k) {
+    const q = c.params || {}, from = q.from || 'left', w = (q.width ?? 0.4), a = (q.alpha ?? 0.3) * k * Math.sin(Math.PI * clamp(p));
+    const pos = -w + (1 + 2 * w) * ez('inOutSine', p), hz = from === 'left' || from === 'right';
+    const s = (from === 'right' || from === 'bottom') ? 1 - pos : pos;
+    const gr = hz ? g.createLinearGradient((s - w) * W, 0, (s + w) * W, 0) : g.createLinearGradient(0, (s - w) * H, 0, (s + w) * H);
+    const col = colorOf(q.color || 'accent');
+    gr.addColorStop(0, rgba(col, 0)); gr.addColorStop(0.5, rgba(col, a)); gr.addColorStop(1, rgba(col, 0));
+    g.globalCompositeOperation = 'lighter'; g.fillStyle = gr; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'source-over';
+  },
+  edge_sweep(c, p, k) {
+    const q = c.params || {}, e = q.edge || 'top', th = (q.thickness ?? 0.005) * H, a = (q.alpha ?? 0.8) * k * Math.sin(Math.PI * clamp(p)), col = colorOf(q.color || 'white');
+    const x = ez('inOutCubic', p), len = 0.28;
+    if (e === 'top' || e === 'bottom') {
+      const y = e === 'top' ? 28 : H - 28 - th, gr = g.createLinearGradient((x - len) * W, 0, (x + len * 0.2) * W, 0);
+      gr.addColorStop(0, rgba(col, 0)); gr.addColorStop(0.85, rgba(col, a)); gr.addColorStop(1, rgba(col, 0)); g.fillStyle = gr; g.fillRect(0, y, W, th);
+    } else {
+      const xx = e === 'left' ? 28 : W - 28 - th, gr = g.createLinearGradient(0, (x - len) * H, 0, (x + len * 0.2) * H);
+      gr.addColorStop(0, rgba(col, 0)); gr.addColorStop(0.85, rgba(col, a)); gr.addColorStop(1, rgba(col, 0)); g.fillStyle = gr; g.fillRect(xx, 0, th, H);
+    }
+  },
+  corner_pulse(c, p, k) {
+    const q = c.params || {}, s = (q.size ?? 0.05) * H * (1 + 0.25 * env(c, p)), a = (q.alpha ?? 0.8) * k * env(c, p), m = 40;
+    g.strokeStyle = rgba(colorOf(q.color || 'white'), a); g.lineWidth = 4; g.beginPath();
+    for (const [x, y, dx, dy] of [[m, m, 1, 1], [W - m, m, -1, 1], [m, H - m, 1, -1], [W - m, H - m, -1, -1]]) { g.moveTo(x + dx * s, y); g.lineTo(x, y); g.lineTo(x, y + dy * s); }
+    g.stroke();
+  },
+  vignette_pulse(c, p, k, t) {
+    const q = c.params || {}, st = (q.strength ?? 0.3) * k * (0.75 + 0.25 * (1 - beatPhase(t))), r = (q.radius ?? 0.75);
+    const gr = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * r * 0.6, W / 2, H / 2, Math.hypot(W, H) / 2);
+    gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,' + clamp(st).toFixed(4) + ')'); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  },
+  letterbox(c, p, k, t) {
+    const q = c.params || {}, bar = Math.max(0, (H - W / (q.ratio ?? 2.39)) / 2), mode = q.mode || 'hold';
+    // 配套的提示：同一时刻开始的「收入」、在保持结束处开始的「退出」
+    const mate = (m, at) => DATA.cues.find(x => x !== c && x.renderer === 'letterbox' && (x.params || {}).mode === m && Math.abs(x.t - at) < 0.75 / (DATA.fps || 24));
+    let h = bar;
+    if (mode === 'in') h = bar * ez(c.easing_in, p);                    // 整个提示时长内按条目的曲线收入
+    else if (mode === 'out') h = bar * (1 - ez(c.easing_out, p));       // 整个提示时长内按条目的曲线退出
+    else {                                                              // hold：有配套的收入、退出提示时不自己起落；没有时两头各用最多 0.6 秒起落
+      const a = Math.min(0.12, 0.6 / Math.max(c.duration, 0.6)), cin = mate('in', c.t), cout = mate('out', c.t + c.duration);
+      const rise = cin ? (toFrame(t) >= span(cin)[1] ? 1 : 0) : ez('outCubic', p / a);      // 按帧判「收入」是否画完：两条提示之间不留空帧
+      const fall = cout ? 1 : 1 - ez('inCubic', (p - (1 - a)) / a);
+      h = bar * Math.min(rise, fall);
+    }
+    g.fillStyle = '#000'; g.fillRect(0, 0, W, h); g.fillRect(0, H - h, W, h);
+  },
+  particles(c, p, k, t) {
+    const q = c.params || {}, n = q.count ?? 60, kind = q.kind || 'dust', a0 = (q.alpha ?? 0.35) * k * Math.min(1, p * 12, (1 - p) * 12 + 0.001), d = q.drift || 'up';
+    const col = colorOf(q.color || (kind === 'spark' ? 'accent' : 'white'));
+    for (let i = 0; i < n; i++) {
+      const sp = 0.012 + 0.03 * hash(i * 3 + 1), ph = hash(i * 7 + 2), life = (t * sp + ph) % 1;
+      let x = hash(i * 13 + 5), y = hash(i * 17 + 9);
+      if (d === 'up') y = (y + 1 - life) % 1; else if (d === 'down') y = (y + life) % 1; else if (d === 'left') x = (x + 1 - life) % 1; else x = (x + life) % 1;
+      x += 0.01 * Math.sin(t * 0.7 + i); const r = kind === 'bokeh' ? 10 + 26 * hash(i * 5 + 3) : kind === 'spark' ? 2 + 3 * hash(i * 5 + 3) : 1.5 + 2.5 * hash(i * 5 + 3);
+      const tw = 0.6 + 0.4 * Math.sin(t * (1 + 2 * hash(i)) + i);
+      g.fillStyle = rgba(col, a0 * tw * (kind === 'bokeh' ? 0.35 : 1)); g.beginPath(); g.arc(x * W, y * H, r, 0, Math.PI * 2); g.fill();
+    }
+  },
+  beat_ticks(c, p, k, t) {
+    const q = c.params || {}, n = q.count ?? 16, y = (q.position || 'bottom') === 'bottom' ? H - 44 : 30, a = (q.alpha ?? 0.6) * k * Math.min(1, p * 10, (1 - p) * 10 + 0.001), ph = 1 - beatPhase(t);
+    const col = colorOf(q.color || 'white'), w = 10, gap = 16, x0 = (W - n * (w + gap)) / 2;
+    for (let i = 0; i < n; i++) { const h = 6 + 16 * ph * (0.4 + 0.6 * hash(i + Math.floor(t / (DATA.period || 0.5)))); g.fillStyle = rgba(col, a * (0.5 + 0.5 * ph)); g.fillRect(x0 + i * (w + gap), y - h / 2, w, h); }
+  },
+  film_border(c, p, k) {
+    const q = c.params || {}, a = (q.alpha ?? 0.5) * k * Math.min(1, p * 10, (1 - p) * 10 + 0.001), st = q.style || 'thin';
+    g.strokeStyle = rgba('#FFFFFF', a); g.lineWidth = 3;
+    if (st === 'rounded') { const r = 36, m = 30; g.beginPath(); g.moveTo(m + r, m); g.arcTo(W - m, m, W - m, H - m, r); g.arcTo(W - m, H - m, m, H - m, r); g.arcTo(m, H - m, m, m, r); g.arcTo(m, m, W - m, m, r); g.stroke(); }
+    else { g.strokeRect(30, 30, W - 60, H - 60); if (st === 'sprocket') { g.fillStyle = rgba('#FFFFFF', a * 0.7); for (let i = 0; i < 14; i++) { g.fillRect(8, 60 + i * 72, 12, 30); g.fillRect(W - 20, 60 + i * 72, 12, 30); } } }
+  },
+  impact_lines(c, p, k) {
+    const q = c.params || {}, n = q.count ?? 18, a = (q.alpha ?? 0.8) * k * env(c, p), col = colorOf(q.color || 'white'), reach = 40 + 120 * ez('outExpo', p);
+    g.strokeStyle = rgba(col, a); g.lineWidth = 5; g.beginPath();
+    for (let i = 0; i < n; i++) { const u = (i + 0.5) / n, x = u * W, l = reach * (0.5 + hash(i + 31)); g.moveTo(x, 0); g.lineTo(x, l); g.moveTo(W - x, H); g.lineTo(W - x, H - l); }
+    g.stroke();
+  },
+  glow_frame(c, p, k, t) {
+    const q = c.params || {}, w = (q.width ?? 0.03) * H, a = (q.alpha ?? 0.5) * k * (c.tier === 'ambient' ? (0.6 + 0.4 * (1 - beatPhase(t))) * Math.min(1, p * 10, (1 - p) * 10 + 0.001) : env(c, p)), col = colorOf(q.color || 'accent');
+    for (const [x0, y0, x1, y1, rx, ry, rw, rh] of [[0, 0, w, 0, 0, 0, w, H], [W, 0, W - w, 0, W - w, 0, w, H], [0, 0, 0, w, 0, 0, W, w], [0, H, 0, H - w, 0, H - w, W, w]]) {
+      const gr = g.createLinearGradient(x0, y0, x1, y1); gr.addColorStop(0, rgba(col, a)); gr.addColorStop(1, rgba(col, 0)); g.fillStyle = gr; g.fillRect(rx, ry, rw, rh);
+    }
+  },
+  concert_beam_chase(c, p, k, t) {
+    const q = c.params || {}, n = q.beams ?? 5, a = (q.alpha ?? 0.28) * k * (0.65 + 0.35 * (1 - beatPhase(t))), col = colorOf(q.color || 'secondary');
+    g.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < n; i++) {
+      const ox = ((i + 0.5) / n) * W, sway = Math.sin(t * (1.6 + 0.35 * i) + i * 1.4) * 0.32;
+      const spread = (q.spread ?? 0.08) * W, tx = ox + sway * W;
+      const gr = g.createLinearGradient(ox, 0, tx, H);
+      gr.addColorStop(0, rgba(col, a)); gr.addColorStop(0.75, rgba(col, a * 0.25)); gr.addColorStop(1, rgba(col, 0));
+      g.fillStyle = gr; g.beginPath(); g.moveTo(ox - 16, 0); g.lineTo(ox + 16, 0); g.lineTo(tx + spread, H); g.lineTo(tx - spread, H); g.closePath(); g.fill();
+    }
+    g.globalCompositeOperation = 'source-over';
+  },
+  anamorphic_streak(c, p, k) {
+    const q = c.params || {}, y = (q.y_ratio ?? 0.36) * H, h = (q.thickness ?? 0.018) * H, a = (q.alpha ?? 0.42) * k * env(c, p), col = colorOf(q.color || 'secondary');
+    const gr = g.createLinearGradient(0, y, W, y);
+    gr.addColorStop(0, rgba(col, 0)); gr.addColorStop(0.35, rgba(col, a * 0.7)); gr.addColorStop(0.5, rgba('#FFFFFF', a)); gr.addColorStop(0.65, rgba(col, a * 0.7)); gr.addColorStop(1, rgba(col, 0));
+    g.globalCompositeOperation = 'lighter'; g.fillStyle = gr; g.fillRect(0, y - h / 2, W, h); g.globalCompositeOperation = 'source-over';
+  },
+  optical_caustic_refraction(c, p, k, t) {
+    const q = c.params || {}, n = q.ribbons ?? 14, a = (q.alpha ?? 0.22) * k * Math.min(1, p * 8, (1 - p) * 8 + 0.001), col = colorOf(q.color || 'secondary');
+    g.globalCompositeOperation = 'lighter'; g.strokeStyle = rgba(col, a); g.lineWidth = 3;
+    for (let i = 0; i < n; i++) {
+      g.beginPath();
+      const y0 = (i / n) * H;
+      for (let x = 0; x <= W; x += 96) {
+        const y = y0 + Math.sin(x * 0.0045 + t * 1.8 + i * 0.9) * 28 + Math.cos(x * 0.008 - t * 1.1 + i) * 14;
+        if (x === 0) g.moveTo(x, y); else g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    g.globalCompositeOperation = 'source-over';
+  },
+  safe_zone_guide_195_9(c, p, k) {
+    const q = c.params || {}, a = (q.alpha ?? 0.35) * k, insetX = Math.round(W * 0.08), insetY = Math.round(H * 0.10);
+    g.strokeStyle = rgba(colorOf(q.color || 'white'), a); g.lineWidth = 2; g.setLineDash([12, 8]);
+    g.strokeRect(insetX, insetY, W - insetX * 2, H - insetY * 2); g.setLineDash([]);
+  },
+};
+// 文字类提示（片名、署名、强调词）用 DOM 元素：在 Studio 里可以直接改
+const POS = { center: [0.5, 0.5, 'center'], lower_left: [0.06, 0.80, 'left'], lower_right: [0.94, 0.80, 'right'], upper_left: [0.06, 0.12, 'left'], upper_right: [0.94, 0.12, 'right'], lower_third: [0.5, 0.74, 'center'] };
+const textEls = [];
+for (const c of DATA.cues) {
+  if (c.renderer !== 'title' && c.renderer !== 'kinetic_word') continue;
+  const q = c.params || {}, el = document.createElement('div'), role = c.text_role || q.role || 'title';
+  el.className = 'txt'; el.textContent = c.text || (DATA.texts || {})[role] || '';      // 提示自己带的文字优先（强调词），其次按角色取片名、署名
+  const pos = POS[q.position] || POS.lower_left;
+  // 字号是画面高度的份额；竖幅时按宽度折算（等于同宽 16:9 画面的高度），不随高度放大
+  let fs = Math.round((q.size_ratio ?? (role === 'title' ? 0.075 : role === 'hook' ? 0.09 : 0.032)) * Math.min(H, W * 9 / 16));
+  el.style.color = colorOf(q.color || 'white');
+  document.getElementById('texts').appendChild(el);
+  if (DATA.font) el.style.fontFamily = JSON.stringify(DATA.font) + ', ' + getComputedStyle(el).fontFamily;     // 歌词语言的字幕字体排在最前
+  // 过长的文字按可用宽度等比缩小：这一行不折行，超出舞台的部分会被裁掉
+  g.font = '700 ' + fs + 'px ' + getComputedStyle(el).fontFamily;
+  const tw = g.measureText(el.textContent).width + el.textContent.length * 0.04 * fs, lim = (pos[2] === 'center' ? 0.9 : 0.88) * W;
+  if (tw > lim) fs = Math.max(12, Math.floor(fs * lim / tw));
+  el.style.fontSize = fs + 'px';
+  el.style.top = Math.round(pos[1] * H - fs / 2) + 'px';
+  if (pos[2] === 'center') { el.style.left = '0'; el.style.width = W + 'px'; el.style.textAlign = 'center'; }
+  else if (pos[2] === 'left') el.style.left = Math.round(pos[0] * W) + 'px'; else { el.style.right = Math.round((1 - pos[0]) * W) + 'px'; }
+  textEls.push([c, el]);
+}
+// 提示占哪几帧：起点帧与切点用同一个取整（floor(x + 0.5)，mvkit 写在 frame 里），终点帧由结束时刻取整；区间半开，
+// 所以提示与切点落在同一帧，前一条提示也不会多画到下一条提示的首帧上。
+const FPS = DATA.fps || 24, toFrame = x => Math.floor(x * FPS + 0.5);
+const span = c => { const f0 = c.frame ?? toFrame(c.t); return [f0, Math.max(f0 + 1, toFrame(c.t + c.duration))]; };
+function draw(t) {
+  const fr = toFrame(t);
+  g.setTransform(SC, 0, 0, SC, 0, 0);
+  g.clearRect(0, 0, W, H);
+  // 实测 OpenFilm 0.2.7：画布从「有内容」回到「完全透明」后，渲染器截到的仍是上一帧（同一页面在浏览器里是清干净的）。
+  // 所以每帧都留一个看不见的像素（不透明度 1/255，位置逐帧挪动），让画布始终有内容、每帧都有变化。见 docs/pipeline.md 2.3 的 T-10。
+  g.fillStyle = 'rgba(0,0,0,0.004)'; g.fillRect(fr % 8, 0, 1, 1);
+  for (const c of DATA.cues) {
+    if (c.renderer === 'title' || c.renderer === 'kinetic_word' || !R[c.renderer]) continue;
+    const [f0, f1] = span(c);
+    if (fr < f0 || fr >= f1) continue;
+    const p = (fr - f0) / (f1 - f0);
+    // ramp：蓄力段随时间收紧（in），余波段随时间衰减（out）
+    const k = (c.intensity ?? 0.5) * (c.ramp === 'in' ? ez('inCubic', p) : c.ramp === 'out' ? 1 - ez('outCubic', p) : 1);
+    R[c.renderer](c, c.ramp ? 0.5 : p, k, t);
+  }
+  for (const [c, el] of textEls) {
+    const [f0, f1] = span(c);
+    if (fr < f0 || fr >= f1) { el.style.opacity = '0'; continue; }
+    const p = (fr - f0) / (f1 - f0);
+    const a = Math.min(ez(c.easing_in, p / 0.15), 1 - ez(c.easing_out, (p - 0.85) / 0.15));
+    el.style.opacity = String(clamp(a));
+    el.style.transform = 'translateY(' + ((1 - ez('outCubic', p / 0.15)) * 24).toFixed(2) + 'px)';
+  }
+}
+window.film = { duration: DATA.duration, frame(t) { draw(t); } };
+draw(0);
+</script>
+</body>
+</html>

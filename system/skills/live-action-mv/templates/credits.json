@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "assets": [
+    {
+      "id": "ASSET-HDRI-STAGE-01",
+      "title": "Studio Small 09 HDRI",
+      "category": "hdri",
+      "author": "Greg Zaal (Poly Haven)",
+      "source_url": "https://polyhaven.com/a/studio_small_09",
+      "license": "CC0-1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "release_ok": "可",
+      "attribution_required": false,
+      "attribution_text": "",
+      "modifications": "无修改，仅用于 Blender 5.3.1 立体字金属环境反射",
+      "download_date": "2026-12-21",
+      "path": "assets/sets/studio_small_09_2k.exr",
+      "bytes": 0,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "id": "ASSET-PROP-TV-01",
+      "title": "Retro CRT Television Prop",
+      "category": "model_3d",
+      "author": "Example Author",
+      "source_url": "https://sketchfab.com/3d-models/example-crt-tv",
+      "license": "CC-BY-4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "release_ok": "可",
+      "attribution_required": true,
+      "attribution_text": "\"Retro CRT Television Prop\" by Example Author, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), screen UV planar-mapped for LED replacement.",
+      "modifications": "拆分屏幕材质槽以贴入自制 PNG 序列",
+      "download_date": "2026-12-21",
+      "path": "assets/props/retro_crt_tv.glb",
+      "bytes": 0,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ]
+}

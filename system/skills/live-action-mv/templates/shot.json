@@ -1,0 +1,99 @@
+{
+  "id": "S03",
+  "version": 1,
+  "license_tier": "internal",
+  "why": "副歌第一句，她第一次正面看着观众唱",
+  "time": {
+    "edit_in_frame": 1200,
+    "edit_in_sample": 2400000,
+    "edit_out_sample": 2568000,
+    "edit_frames": 84,
+    "head": 14,
+    "tail": 9,
+    "gen_frames": 107,
+    "drive_start_sample": 2372000
+  },
+  "camera": {
+    "size": "胸上",
+    "lens_mm": 50,
+    "sensor_mm": 36,
+    "distance_m": 2.0,
+    "aperture_f": 2.8,
+    "position": "正面，齐眼高",
+    "move": "锁定",
+    "post_move": {
+      "k_from": 1.0,
+      "k_to": 1.06
+    },
+    "eye_px_expected": 84
+  },
+  "action": {
+    "verb": "抬眼看向镜头",
+    "to": "看片的人",
+    "prepare_s": 0.0,
+    "burst_s": 0.9,
+    "release_s": 1.6
+  },
+  "singing": {
+    "on": true,
+    "lyric_id": "L12",
+    "closures": [
+      {
+        "syllable": "마",
+        "frame": 1211
+      }
+    ]
+  },
+  "light": {
+    "key": {
+      "id": "KEY",
+      "look": "画左上 45 度，硬，3200 K"
+    },
+    "fill": {
+      "id": "FILL",
+      "look": "画右大柔光，弱"
+    },
+    "rim": {
+      "id": "RIM",
+      "look": "后上方冷白"
+    },
+    "practicals": [
+      "WALL"
+    ],
+    "haze": "只在光束里",
+    "black": "真黑",
+    "colors": [
+      "深蓝",
+      "品红"
+    ]
+  },
+  "look": "LOOK-02",
+  "set": "SET-01",
+  "props": [],
+  "jewelry_expected": {
+    "右耳上耳骨银球": "看得见",
+    "左腕银链": "不入画",
+    "右手无名指银素圈": "不入画"
+  },
+  "continuity": {
+    "time_and_key": "夜，主光画左",
+    "order": "单人",
+    "axis": "正对镜头",
+    "props": "无",
+    "action_from_previous": "上一镜结尾低头",
+    "hands": "双手不入画"
+  },
+  "motion_in": "静止",
+  "motion_out": "发尾向右",
+  "post": {
+    "clean_plate": false,
+    "matte": true,
+    "screen": null,
+    "track": null,
+    "text_behind": false
+  },
+  "recipe": "T2",
+  "reseed_max": 1,
+  "risk": "句首嘴型；右耳饰品",
+  "fallback": "换备用机位 S03B（侧面 45 度）"
+}

@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lmv.local/schemas/7.0/edit.schema.json",
+  "title": "LMV Editorial & Finishing Timeline (edit.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "fps",
+    "sample_rate",
+    "size",
+    "total_frames",
+    "tail_frames",
+    "song",
+    "clips",
+    "layers",
+    "grade",
+    "finish"
+  ],
+  "properties": {
+    "fps": {"type": "integer", "const": 24},
+    "sample_rate": {"type": "integer", "const": 48000},
+    "size": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {"type": "integer", "minimum": 32}
+    },
+    "total_frames": {"type": "integer", "minimum": 1},
+    "tail_frames": {"type": "integer", "minimum": 0},
+    "song": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "sha256", "samples"],
+      "properties": {
+        "file": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "samples": {"type": "integer", "minimum": 1}
+      }
+    },
+    "clips": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "shot",
+          "source",
+          "sha256",
+          "out_frame",
+          "frames",
+          "map",
+          "move",
+          "shake",
+          "match",
+          "cut_reason",
+          "transition_out"
+        ],
+        "properties": {
+          "shot": {"type": "string", "minLength": 1},
+          "source": {"type": "string", "minLength": 1},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "out_frame": {"type": "integer", "minimum": 0},
+          "frames": {"type": "integer", "minimum": 1},
+          "map": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {"type": "integer", "minimum": 0}
+            }
+          },
+          "move": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["from", "to", "ease"],
+            "properties": {
+              "from": {"$ref": "#/$defs/xform"},
+              "to": {"$ref": "#/$defs/xform"},
+              "ease": {"type": "string", "enum": ["linear", "in", "out", "inOut"]}
+            }
+          },
+          "shake": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["at", "px", "decay_s", "seed"],
+            "properties": {
+              "at": {"type": "integer", "minimum": 0},
+              "px": {"type": "number", "minimum": 0, "maximum": 40},
+              "decay_s": {"type": "number", "exclusiveMinimum": 0},
+              "seed": {"type": "integer"}
+            }
+          },
+          "match": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["exposure_ev", "gain"],
+            "properties": {
+              "exposure_ev": {"type": "number", "minimum": -4.0, "maximum": 4.0},
+              "gain": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {"type": "number", "exclusiveMinimum": 0}
+              }
+            }
+          },
+          "cut_reason": {
+            "type": "string",
+            "enum": ["动作中切", "舞句切", "换气切", "鼓回来切", "匹配剪", "视线切"]
+          },
+          "transition_out": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "cut",
+                  "whip",
+                  "occlude",
+                  "flash_white",
+                  "cross_zoom",
+                  "film_burn",
+                  "dissolve",
+                  "dip_to_black",
+                  "graphic_wipe"
+                ]
+              },
+              "frames": {"type": "integer", "minimum": 2, "maximum": 48}
+            }
+          }
+        }
+      }
+    },
+    "layers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file",
+          "sha256",
+          "out_frame",
+          "frames",
+          "source_in",
+          "alpha",
+          "domain",
+          "blend",
+          "stage",
+          "matte"
+        ],
+        "properties": {
+          "file": {"type": "string", "minLength": 1},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "out_frame": {"type": "integer", "minimum": 0},
+          "frames": {"type": "integer", "minimum": 1},
+          "source_in": {"type": "integer", "minimum": 0},
+          "alpha": {"type": "string", "enum": ["straight", "premultiplied"]},
+          "domain": {"type": "string", "enum": ["linear", "display"]},
+          "blend": {"type": "string", "enum": ["over", "light", "multiply"]},
+          "stage": {"type": "string", "enum": ["composite", "graphics"]},
+          "matte": {"type": ["string", "null"]},
+          "hold_reason": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "grade": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lut", "lut_input", "strength"],
+      "properties": {
+        "lut": {"type": ["string", "null"]},
+        "lut_input": {"type": "string", "const": "display"},
+        "strength": {"type": "number", "minimum": 0.0, "maximum": 1.0}
+      }
+    },
+    "finish": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["halation", "grain"],
+      "properties": {
+        "halation": {"type": "boolean"},
+        "bloom": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "chromatic_aberration_px": {"type": "number", "minimum": 0.0, "maximum": 0.5},
+        "vignette": {"type": "number", "minimum": 0.0, "maximum": 0.5},
+        "grain": {"type": "number", "minimum": 0.0, "maximum": 0.1}
+      }
+    }
+  },
+  "$defs": {
+    "xform": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["k", "deg", "dx", "dy"],
+      "properties": {
+        "k": {"type": "number", "minimum": 1.0, "maximum": 1.5},
+        "deg": {"type": "number", "minimum": -45.0, "maximum": 45.0},
+        "dx": {"type": "number"},
+        "dy": {"type": "number"}
+      }
+    }
+  }
+}

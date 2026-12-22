@@ -1,0 +1,50 @@
+{
+  "project": "DEMO-R1",
+  "version": 1,
+  "signature_effect": "舞台立体光束（遮罩分前后层）",
+  "selected_effects": [
+    "舞台立体光束（遮罩分前后层）",
+    "字在人后",
+    "屏幕换内容"
+  ],
+  "rules": {
+    "second_generative_model_on_human_pixels": false,
+    "max_effects_per_mv": 5,
+    "exterior_pixel_max_delta_10bit": 1,
+    "screen_corner_drift_max_px_24f": 2.0
+  },
+  "layers": [
+    {
+      "id": "VFX-S03-BEAMS",
+      "shot": "S03",
+      "effect": "光束、激光",
+      "tool": "Blender 5.3.1 Cycles (Standard view, 32-bit float ZIP EXR)",
+      "source": "var/jobs/JobBeamsS03/beams_####.exr",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "license": "project-owned",
+      "release_ok": "可",
+      "alpha": "premultiplied",
+      "domain": "linear",
+      "blend": "light",
+      "highlight_rolloff_knee": 0.8,
+      "matte": {
+        "file": "vfx/S03_person_####.png",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "pipeline": "SAM 2 + BiRefNet + pymatting despill",
+        "three_bg_qc": ["black", "white", "magenta"]
+      },
+      "track_ref": null,
+      "params": {
+        "shutter": 0.5,
+        "shutter_position": "START",
+        "dark_region_delta_255_max": 2.0,
+        "light_wrap_px": 3
+      },
+      "qc": {
+        "exterior_max_delta_10bit": 0,
+        "face_pixels_untouched": true,
+        "matte_edge_clean": true
+      }
+    }
+  ]
+}

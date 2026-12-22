@@ -1,0 +1,101 @@
+{
+  "fps": 24,
+  "sample_rate": 48000,
+  "size": [1920, 1080],
+  "total_frames": 5040,
+  "tail_frames": 0,
+  "song": {
+    "file": "assets/music/SONG-01/master.wav",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "samples": 10079000
+  },
+  "clips": [
+    {
+      "shot": "S03",
+      "source": "shots/S03/v001/candidate.mp4",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "out_frame": 1200,
+      "frames": 84,
+      "map": [[0, 14], [83, 97]],
+      "move": {
+        "from": {"k": 1.0, "deg": 0, "dx": 0, "dy": 0},
+        "to": {"k": 1.06, "deg": 0, "dx": 0, "dy": 0},
+        "ease": "inOut"
+      },
+      "shake": null,
+      "match": {
+        "exposure_ev": 0.0,
+        "gain": [1.0, 1.0, 1.0]
+      },
+      "cut_reason": "鼓回来切",
+      "transition_out": {"type": "cut"}
+    },
+    {
+      "shot": "S04",
+      "source": "shots/S04/v002/candidate.mp4",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "out_frame": 1284,
+      "frames": 60,
+      "map": [[0, 15], [59, 74]],
+      "move": null,
+      "shake": {"at": 24, "px": 12, "decay_s": 0.25, "seed": 1},
+      "match": {
+        "exposure_ev": 0.1,
+        "gain": [1.0, 1.0, 1.0]
+      },
+      "cut_reason": "动作中切",
+      "transition_out": {"type": "whip", "frames": 8}
+    },
+    {
+      "shot": "S05",
+      "source": "shots/S05/v001/candidate.mp4",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "out_frame": 1344,
+      "frames": 48,
+      "map": [[0, 18], [47, 65]],
+      "move": null,
+      "shake": null,
+      "match": {
+        "exposure_ev": 0.0,
+        "gain": [1.0, 1.0, 1.0]
+      },
+      "cut_reason": "动作中切",
+      "transition_out": {"type": "cut"}
+    }
+  ],
+  "layers": [
+    {
+      "file": "var/jobs/JobBeamsS03/beams_####.exr",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "out_frame": 1200,
+      "frames": 84,
+      "source_in": 0,
+      "alpha": "premultiplied",
+      "domain": "linear",
+      "blend": "light",
+      "stage": "composite",
+      "matte": "vfx/S03_person_####.png"
+    },
+    {
+      "file": "graphics/lyric_ch1.mov",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "out_frame": 1200,
+      "frames": 192,
+      "source_in": 0,
+      "alpha": "straight",
+      "domain": "display",
+      "blend": "over",
+      "stage": "graphics",
+      "matte": null
+    }
+  ],
+  "grade": {
+    "lut": "film.cube",
+    "lut_input": "display",
+    "strength": 0.8
+  },
+  "finish": {
+    "halation": true,
+    "grain": 0.018
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "compiler": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip\n3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797",
+  "base": "https://codeload.github.com/leejet/stable-diffusion.cpp/zip/da36a8e152bca4e6fcf10a9c11af5445082b1067\n266c5e2511a6f8856c8088c665a4b1275d2bf550dc5954d9aef02362c4bc1c57",
+  "ggml": "https://codeload.github.com/leejet/ggml/zip/9bad7ce3328d8e28bf989c8589cbcf82eb9fa429\nd713889b6a01df593bdd352f4fe99f797259c11ffec792506d3fe746f45dcdbb",
+  "sd_executable_sha256": "35b06c863c4f6164806140b2182c10d27c0ca606c9d5625f3bb8c789a7c26c10",
+  "cuda": [
+    {
+      "relative_path": "cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-12.9.79-archive.zip",
+      "sha256": "179e9c43b0735ffe67207b3da556eb5a0c50f3047961882b7657d3b822d34ef8",
+      "md5": "22e500ce68dc9e099ec18f57e1309808",
+      "size": "3521238"
+    },
+    {
+      "relative_path": "cuda_cccl/windows-x86_64/cuda_cccl-windows-x86_64-12.9.27-archive.zip",
+      "sha256": "17aaa7c6b8f94a417d8f3261780b7e34b9cbdfab7513bce86768623b06aa28b5",
+      "md5": "afdfa89a35951f67b5bd70c513f5ef09",
+      "size": "3127658"
+    },
+    {
+      "relative_path": "cuda_nvcc/windows-x86_64/cuda_nvcc-windows-x86_64-12.9.86-archive.zip",
+      "sha256": "227b109663b5e57d2718bcabb24a4ba0d9d4e52d958e327dc476f7c28691be85",
+      "md5": "ff9b2942aaa3a1dfb487da6767bc689f",
+      "size": "126917884"
+    },
+    {
+      "relative_path": "libcublas/windows-x86_64/libcublas-windows-x86_64-12.9.1.4-archive.zip",
+      "sha256": "d534d98b0b453a98914dbf3adf47d7e84b55037abf02f87466439e1dcef581ed",
+      "md5": "3f092963b0767968fe6f02febc1b0cbf",
+      "size": "549755186"
+    }
+  ],
+  "diffsynth": "7731c85a50dd2c2fed929444baf130762678694b",
+  "patch_sha256": "003a390cf4e65a5f1749a34e960100f43bbd38f12a1ad23443cce32c50bfc734"
+}

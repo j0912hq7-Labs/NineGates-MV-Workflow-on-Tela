@@ -1,0 +1,992 @@
+{
+  "version": "7.0.0",
+  "as_of": "2026-12-20",
+  "disclaimer": "本文件为工程合规门禁台账，不构成法律意见。release_ok 取值：可 / 不可 / 待核 / 禁用；verified_level 取值：A（已核官方原文或本机哈希）/ B（作者自述）/ star_recheck（带 ★，公开发布前须重读许可原文）。",
+  "tier_policy": {
+    "allowed_project_tiers": [
+      "internal",
+      "release"
+    ],
+    "internal": {
+      "description": "仅用户本机自看、调参与技术评估",
+      "allowed_release_ok_values": [
+        "可",
+        "不可",
+        "待核"
+      ],
+      "forbidden_release_ok_values": [
+        "禁用"
+      ],
+      "export_restriction": "仅允许导出带 internal 标记的自看文件，拒绝导出平台发布版与公开封面"
+    },
+    "release": {
+      "description": "任何会给他人观看的片子（无论是否收费、是否商业化）",
+      "allowed_release_ok_values": [
+        "可"
+      ],
+      "forbidden_release_ok_values": [
+        "不可",
+        "待核",
+        "禁用"
+      ],
+      "lineage_inheritance_rule": "血统传染：凡使用 internal 图或非“可”模型产出的下游视频、剪辑与母版一律继承 internal；整条祖先链任一节点 release_ok != '可' 时，lint 拒绝送显卡、deliver 拒绝导出平台版",
+      "mandatory_ai_disclosure": {
+        "standard": "GB 45438-2025 Section 5.4 & Annex E + MiniMax H3 Annex A.12",
+        "visible_watermark_text": "AI 生成",
+        "min_font_height_ratio_short_edge": 0.05,
+        "min_font_height_px_1080p": 54,
+        "min_duration_seconds": 2.0,
+        "min_duration_frames_24fps": 48,
+        "placements": [
+          "head",
+          "tail"
+        ],
+        "mp4_metadata_tag": "AIGC"
+      }
+    }
+  },
+  "registry_assets": {
+    "video.h3": {
+      "asset_key": "video.h3",
+      "path": "assets/models/tela/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+      "sha256": "9255f52b6677845ad238f20dfaafa94727053694127ab7f255c048f0f9365779",
+      "bytes": 20970379616,
+      "source": "Comfy-Org/MiniMax-H3",
+      "role": "production",
+      "license": "MiniMax H3 Community License (excludes EU/UK/KR/US)",
+      "release_ok": "待核",
+      "conditions": "MiniMax H3 社区许可：正文第 I.5/V.4 条排除欧盟、英国、韩国、美国（含本地运行与展示输出）；商用产品/服务年营收超 2000 万美元需事先书面授权（IV.1）；输出不得用于训练或改进其他 AI 模型（V.3）；公开发布须清晰显著标明 AI 生成（附件 A.12）。release 项目按 11.10 第 2 条核准地域与申请表回信后方可放行。",
+      "verified_level": "A"
+    },
+    "video.control": {
+      "asset_key": "video.control",
+      "path": "assets/models/tela/model_patches/minimax_h3_fun_controlnet_union_2.0_pruned_int8_convrot.safetensors",
+      "sha256": "890af58bb350f0c2f6c409b1c67ea8f4196654297d037769b72de1e6f504c612",
+      "bytes": 4531220608,
+      "source": "Comfy-Org/MiniMax-H3 (model_patches; upstream alibaba-pai)",
+      "role": "production",
+      "license": "MiniMax H3 Community License (excludes EU/UK/KR/US)",
+      "release_ok": "待核",
+      "conditions": "MiniMax H3 社区许可：正文第 I.5/V.4 条排除欧盟、英国、韩国、美国（含本地运行与展示输出）；商用产品/服务年营收超 2000 万美元需事先书面授权（IV.1）；输出不得用于训练或改进其他 AI 模型（V.3）；公开发布须清晰显著标明 AI 生成（附件 A.12）。release 项目按 11.10 第 2 条核准地域与申请表回信后方可放行。",
+      "verified_level": "A"
+    },
+    "video.vae": {
+      "asset_key": "video.vae",
+      "path": "assets/models/tela/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+      "sha256": "52a2c8c73583c86e4f41cdcce3a6ad0ea562987bc0bf3d60a0cef5f5c8e60c0e",
+      "bytes": 2811065184,
+      "source": "Comfy-Org/MiniMax-H3",
+      "role": "production",
+      "license": "MiniMax H3 Community License (excludes EU/UK/KR/US)",
+      "release_ok": "待核",
+      "conditions": "MiniMax H3 社区许可：正文第 I.5/V.4 条排除欧盟、英国、韩国、美国（含本地运行与展示输出）；商用产品/服务年营收超 2000 万美元需事先书面授权（IV.1）；输出不得用于训练或改进其他 AI 模型（V.3）；公开发布须清晰显著标明 AI 生成（附件 A.12）。release 项目按 11.10 第 2 条核准地域与申请表回信后方可放行。",
+      "verified_level": "A"
+    },
+    "sound.vae": {
+      "asset_key": "sound.vae",
+      "path": "assets/models/tela/vae/minimax_h3_audio_vae_fp32.safetensors",
+      "sha256": "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48",
+      "bytes": 605254808,
+      "source": "Comfy-Org/MiniMax-H3",
+      "role": "production",
+      "license": "MiniMax H3 Community License (excludes EU/UK/KR/US)",
+      "release_ok": "待核",
+      "conditions": "MiniMax H3 社区许可：正文第 I.5/V.4 条排除欧盟、英国、韩国、美国（含本地运行与展示输出）；商用产品/服务年营收超 2000 万美元需事先书面授权（IV.1）；输出不得用于训练或改进其他 AI 模型（V.3）；公开发布须清晰显著标明 AI 生成（附件 A.12）。release 项目按 11.10 第 2 条核准地域与申请表回信后方可放行。",
+      "verified_level": "A"
+    },
+    "speed.pika6": {
+      "asset_key": "speed.pika6",
+      "path": "assets/models/tela/loras/pika_h3_flex_ref2va_v1_bf16.safetensors",
+      "sha256": "de3745ceb7d8d5c20898dd8fa3a05f1c0b00089ccd55297b2a8bab95c766b0e0",
+      "bytes": 1956172304,
+      "source": "Comfy-Org/MiniMax-H3 (upstream Pika-Labs/Pika-H3-Flex)",
+      "role": "production",
+      "license": "MiniMax H3 Community License (excludes EU/UK/KR/US)",
+      "release_ok": "待核",
+      "conditions": "MiniMax H3 社区许可：正文第 I.5/V.4 条排除欧盟、英国、韩国、美国（含本地运行与展示输出）；商用产品/服务年营收超 2000 万美元需事先书面授权（IV.1）；输出不得用于训练或改进其他 AI 模型（V.3）；公开发布须清晰显著标明 AI 生成（附件 A.12）。release 项目按 11.10 第 2 条核准地域与申请表回信后方可放行。",
+      "verified_level": "A"
+    },
+    "speed.any4": {
+      "asset_key": "speed.any4",
+      "path": "assets/models/tela/loras/anyflow2_h3_ref2va_33b_4step_bf16.safetensors",
+      "sha256": "edd7064a18d9d491be483fae8474800cd3d9a60ef6295c9b2d46493448251262",
+      "bytes": 2781163424,
+      "source": "sfumato-ai/AnyFlow2-H3-safetensors",
+      "role": "production",
+      "license": "Apache-2.0",
+      "release_ok": "可",
+      "conditions": "Apache-2.0，允许商用与公开交付（搭配 H3 底模运行时整条产物仍受 H3 底模许可约束）。",
+      "verified_level": "A"
+    },
+    "speed.light8": {
+      "asset_key": "speed.light8",
+      "path": "assets/models/tela/loras/minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
+      "sha256": "e56863a7524e0300729cbb7b64cc8b548d90698c1abbf7d83898b0122fbe1e81",
+      "bytes": 1956193000,
+      "source": "lightx2v/Minimax-h3-Turbo",
+      "role": "production",
+      "license": "MiniMax H3 Community License (excludes EU/UK/KR/US)",
+      "release_ok": "待核",
+      "conditions": "MiniMax H3 社区许可：正文第 I.5/V.4 条排除欧盟、英国、韩国、美国（含本地运行与展示输出）；商用产品/服务年营收超 2000 万美元需事先书面授权（IV.1）；输出不得用于训练或改进其他 AI 模型（V.3）；公开发布须清晰显著标明 AI 生成（附件 A.12）。release 项目按 11.10 第 2 条核准地域与申请表回信后方可放行。",
+      "verified_level": "A"
+    },
+    "up.3d": {
+      "asset_key": "up.3d",
+      "path": "assets/models/tela/latent_upscale_models/minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors",
+      "sha256": "043e5a48e161610ef6c3ea974645220354d06fa618abca15f76d084812eb55c2",
+      "bytes": 690592672,
+      "source": "LBH-123-AI/Minimax_h3_latent_Upscaler",
+      "role": "production",
+      "license": "Apache-2.0",
+      "release_ok": "可",
+      "conditions": "Apache-2.0，允许商用与公开交付（搭配 H3 底模运行时整条产物仍受 H3 底模许可约束）。",
+      "verified_level": "A"
+    },
+    "image.texture": {
+      "asset_key": "image.texture",
+      "path": "assets/models/still/vae/texture_fix_vae_for_qwen_image_2.1_bf16.safetensors",
+      "sha256": "36f56608b02077a50a08ea3dbcdb88351298ceba49948f41f9f87186378e6908",
+      "bytes": 675509688,
+      "source": "madebyollin/texture-fix-vae-for-qwen-image-2.1",
+      "role": "production",
+      "license": "待核",
+      "release_ok": "待核",
+      "conditions": "上游仓库许可正文待逐字核实；未核清并更新登记表前，release 项目由 lint 与 gate 直接拦截。",
+      "verified_level": "star_recheck"
+    },
+    "image.qwen21": {
+      "asset_key": "image.qwen21",
+      "path": "assets/models/still/diffusion_models/qwen-image-2.1-step90000-INT8-ConvRot-comfy.safetensors",
+      "sha256": "90ad49ec21d9477f8ae4f976ba9a9a5d97b8c4248b813eae2cc214a2f50f490e",
+      "bytes": 7256791144,
+      "source": "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized",
+      "role": "production",
+      "license": "Qwen Research License (research/eval only)",
+      "release_ok": "不可",
+      "conditions": "Qwen Research License 第 1.i 条将非商业严格定义为“仅限研究或评估”；公开发布 MV（即使不收钱）不在写明授权范围内，须向 model-business@notice.qwencloud.com 取得书面许可或切换 Apache-2.0 底模。",
+      "verified_level": "A"
+    },
+    "text.shared8": {
+      "asset_key": "text.shared8",
+      "path": "assets/models/tela/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+      "sha256": "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f",
+      "bytes": 9350798360,
+      "source": "sfumato-ai/tela (Qwen3-VL 8B INT8 ConvRot)",
+      "role": "production",
+      "license": "待核",
+      "release_ok": "待核",
+      "conditions": "上游仓库许可正文待逐字核实；未核清并更新登记表前，release 项目由 lint 与 gate 直接拦截。",
+      "verified_level": "star_recheck"
+    },
+    "image.stock": {
+      "asset_key": "image.stock",
+      "path": "assets/models/still/vae/qwen_image_2.1_vae_bf16.safetensors",
+      "sha256": "bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9",
+      "bytes": 675509688,
+      "source": "Qwen/Qwen-Image-2.1 (official VAE)",
+      "role": "production",
+      "license": "Qwen Research License (research/eval only)",
+      "release_ok": "不可",
+      "conditions": "Qwen Research License 第 1.i 条将非商业严格定义为“仅限研究或评估”；公开发布 MV（即使不收钱）不在写明授权范围内，须向 model-business@notice.qwencloud.com 取得书面许可或切换 Apache-2.0 底模。",
+      "verified_level": "A"
+    },
+    "text.plato": {
+      "asset_key": "text.plato",
+      "path": "assets/models/tela/plato_keys/qwen3vl_8b_to_h3_32b_ridge.safetensors",
+      "sha256": "a6f785d9ea219da6afff681029672d595da376ff27d046b00ae96dc811f60cc3",
+      "bytes": 83981564,
+      "source": "sfumato-ai/tela-showcase (plato-keys)",
+      "role": "production",
+      "license": "待核",
+      "release_ok": "待核",
+      "conditions": "上游仓库许可正文待逐字核实；未核清并更新登记表前，release 项目由 lint 与 gate 直接拦截。",
+      "verified_level": "star_recheck"
+    },
+    "ffmpeg": {
+      "asset_key": "ffmpeg",
+      "path": "system/media/bin/ffmpeg.exe",
+      "sha256": "589e50b766d251afdf181dd664d40bd94407e200b019989fd7468c7d118a28d0",
+      "bytes": 227823104,
+      "source": "FFmpeg 9.0.2-full (local system/media/bin)",
+      "role": "production",
+      "license": "GPL/LGPL tool (output unaffected)",
+      "release_ok": "可",
+      "conditions": "外部命令行调用 GPL/LGPL 工具，不并入自有闭源库，渲染与转码产出的音视频版权不受传染。",
+      "verified_level": "A"
+    },
+    "ffprobe": {
+      "asset_key": "ffprobe",
+      "path": "system/media/bin/ffprobe.exe",
+      "sha256": "02264dfa4f56baaa31e443ece8aa16d397f6b008200e7fd184d22b9009e75fd3",
+      "bytes": 227621376,
+      "source": "FFmpeg 9.0.2-full (local system/media/bin)",
+      "role": "production",
+      "license": "GPL/LGPL tool (output unaffected)",
+      "release_ok": "可",
+      "conditions": "外部命令行调用 GPL/LGPL 工具，不并入自有闭源库，渲染与转码产出的音视频版权不受传染。",
+      "verified_level": "A"
+    },
+    "tela": {
+      "asset_key": "tela",
+      "path": "system/tela/0.5.25/bin/tela.exe",
+      "sha256": "d378aa03c41a07035e04fa95a7c7cc46e068c85c053a404e2f60ffe382fcd00d",
+      "bytes": 136782848,
+      "source": "sfumato-ai/tela@v0.5.25 (cu134)",
+      "role": "production",
+      "license": "BUSL-1.1 (<$1M Total Finances free)",
+      "release_ok": "可",
+      "conditions": "免费生产限个人非商业使用，或个体/法人连同关联方合并计算的 Total Finances（近12个月营收、累计外部融资、年度运营预算取最高）低于 100 万美元；不得替达到门槛且无商业许可的第三方做生产或托管，不得当通用推理 API 对外提供；4 年后转 Apache-2.0。",
+      "verified_level": "A"
+    },
+    "sd": {
+      "asset_key": "sd",
+      "path": "system/still/da36a8e/sd-cli.exe",
+      "sha256": "c446d9ce6316cfcf2c8105e18264134ad43ba8135008058a14c712bdf92aaa41",
+      "bytes": 1986560,
+      "source": "leejet/stable-diffusion.cpp@da36a8e152bca4e6fcf10a9c11af5445082b1067",
+      "role": "production",
+      "license": "MIT",
+      "release_ok": "可",
+      "conditions": "MIT 许可，允许商用与修改；改版 sd.q21fun 保留三份上游许可与 qwen21-union.patch。",
+      "verified_level": "A"
+    },
+    "mp": {
+      "asset_key": "mp",
+      "path": "system/qc/mediapipe/face_landmarker.task",
+      "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+      "bytes": 3758596,
+      "source": "Google MediaPipe (face_landmarker.task)",
+      "role": "production",
+      "license": "待核",
+      "release_ok": "待核",
+      "conditions": "MediaPipe 代码为 Apache-2.0，face_landmarker.task 模型卡未单列权重许可正文，release 项目公开前需复核原页。",
+      "verified_level": "star_recheck"
+    },
+    "r50": {
+      "asset_key": "r50",
+      "path": "system/qc/models/w600k_r50.onnx",
+      "sha256": "4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43",
+      "bytes": 174383860,
+      "source": "InsightFace buffalo_l (w600k_r50.onnx)",
+      "role": "production",
+      "license": "InsightFace Non-Commercial Research Only",
+      "release_ok": "不可",
+      "conditions": "代码 MIT，但 InsightFace buffalo_l 预训练权重仅限非商业学术研究；仅限 internal 项目内部调图，release 项目严禁启用。",
+      "verified_level": "A"
+    },
+    "det": {
+      "asset_key": "det",
+      "path": "system/qc/models/det_10g.onnx",
+      "sha256": "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91",
+      "bytes": 16923827,
+      "source": "InsightFace buffalo_l (det_10g.onnx)",
+      "role": "production",
+      "license": "InsightFace Non-Commercial Research Only",
+      "release_ok": "不可",
+      "conditions": "代码 MIT，但 InsightFace buffalo_l 预训练权重仅限非商业学术研究；仅限 internal 项目内部调图，release 项目严禁启用。",
+      "verified_level": "A"
+    },
+    "r100": {
+      "asset_key": "r100",
+      "path": "system/qc/models/glintr100.onnx",
+      "sha256": "a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60",
+      "bytes": 260694151,
+      "source": "fal/AuraFace-v1 (glintr100.onnx)",
+      "role": "production",
+      "license": "Apache-2.0",
+      "release_ok": "可",
+      "conditions": "fal/AuraFace-v1 权重为 Apache-2.0，可用于 release 项目；注意其仓库附带的检测器与 det_10g 同哈希，release 项目检测器须换用 MIT 的 YuNet。",
+      "verified_level": "A"
+    },
+    "image.id3250": {
+      "asset_key": "image.id3250",
+      "path": "assets/models/still/loras/chr_a01_id3250.safetensors",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000009",
+      "bytes": 0,
+      "source": "你自己训练的角色 LoRA（可选）：登记后自动填写",
+      "role": "production",
+      "license": "取决于底模许可，以及训练图来源方的条款",
+      "release_ok": "不可",
+      "conditions": "占位条目。角色 LoRA 的许可受两头约束：底模的许可，和训练图来源平台的条款（不少平台不许拿输出训练模型）。两头都拿到许可之前按“不可”处理。",
+      "verified_level": "B"
+    },
+    "anchor.body-3q-left": {
+      "asset_key": "anchor.body-3q-left",
+      "path": "assets/characters/CHR-A01/canon/CANON-BODY-3Q-LEFT.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "role": "production",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "conditions": "占位条目。公开版不带角色图；登记你自己的母图后，这里写入真实字节数、SHA-256、来源和许可。只用你自己创作的虚拟人物，或本人书面同意的成年人。",
+      "verified_level": "B"
+    },
+    "anchor.body-3q-right": {
+      "asset_key": "anchor.body-3q-right",
+      "path": "assets/characters/CHR-A01/canon/CANON-BODY-3Q-RIGHT.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "role": "production",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "conditions": "占位条目。公开版不带角色图；登记你自己的母图后，这里写入真实字节数、SHA-256、来源和许可。只用你自己创作的虚拟人物，或本人书面同意的成年人。",
+      "verified_level": "B"
+    },
+    "anchor.body-front": {
+      "asset_key": "anchor.body-front",
+      "path": "assets/characters/CHR-A01/canon/CANON-BODY-FRONT.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "role": "production",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "conditions": "占位条目。公开版不带角色图；登记你自己的母图后，这里写入真实字节数、SHA-256、来源和许可。只用你自己创作的虚拟人物，或本人书面同意的成年人。",
+      "verified_level": "B"
+    },
+    "anchor.body-upper": {
+      "asset_key": "anchor.body-upper",
+      "path": "assets/characters/CHR-A01/canon/CANON-BODY-UPPER.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000007",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "role": "production",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "conditions": "占位条目。公开版不带角色图；登记你自己的母图后，这里写入真实字节数、SHA-256、来源和许可。只用你自己创作的虚拟人物，或本人书面同意的成年人。",
+      "verified_level": "B"
+    },
+    "anchor.head-flat": {
+      "asset_key": "anchor.head-flat",
+      "path": "assets/characters/CHR-A01/canon/CANON-HEAD-FLAT.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "role": "production",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "conditions": "占位条目。公开版不带角色图；登记你自己的母图后，这里写入真实字节数、SHA-256、来源和许可。只用你自己创作的虚拟人物，或本人书面同意的成年人。",
+      "verified_level": "B"
+    },
+    "speed.r4": {
+      "asset_key": "speed.r4",
+      "path": "assets/models/tela/loras/pika_h3_flex_turbo_4step_ref2va_lite_r32.safetensors",
+      "sha256": "c9482ccfffd2580b57a0b994035a94379afa97bc97dc0b05b5753e8ab906b9bd",
+      "bytes": 310189392,
+      "source": "Pika-Labs/Pika-H3-Flex-Turbo-LoRA",
+      "role": "isolated",
+      "license": "MiniMax H3 Derived (HF other, 待核)",
+      "release_ok": "待核",
+      "conditions": "Pika-Labs/Pika-H3-Flex-Turbo-LoRA 仓库在 Hugging Face 标 other，继承 H3 衍生限制，公开发布前须逐字核对仓库许可正文。",
+      "verified_level": "star_recheck"
+    },
+    "speed.hd8": {
+      "asset_key": "speed.hd8",
+      "path": "assets/models/tela/loras/pika_h3_flex_turbo_8step_hd_ref2va.safetensors",
+      "sha256": "dfe46d972408d1094053ff1f30c720bf16176ec334962009767ab0fff29e6de2",
+      "bytes": 3912311400,
+      "source": "Pika-Labs/Pika-H3-Flex-Turbo-LoRA",
+      "role": "production",
+      "license": "MiniMax H3 Derived (HF other, 待核)",
+      "release_ok": "待核",
+      "conditions": "Pika-Labs/Pika-H3-Flex-Turbo-LoRA 仓库在 Hugging Face 标 other，继承 H3 衍生限制，公开发布前须逐字核对仓库许可正文。",
+      "verified_level": "star_recheck"
+    },
+    "anchor.body-left90": {
+      "asset_key": "anchor.body-left90",
+      "path": "assets/characters/CHR-A01/canon/CANON-BODY-LEFT90.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "role": "production",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "conditions": "占位条目。公开版不带角色图；登记你自己的母图后，这里写入真实字节数、SHA-256、来源和许可。只用你自己创作的虚拟人物，或本人书面同意的成年人。",
+      "verified_level": "B"
+    },
+    "anchor.body-right90": {
+      "asset_key": "anchor.body-right90",
+      "path": "assets/characters/CHR-A01/canon/CANON-BODY-RIGHT90.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "role": "production",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "conditions": "占位条目。公开版不带角色图；登记你自己的母图后，这里写入真实字节数、SHA-256、来源和许可。只用你自己创作的虚拟人物，或本人书面同意的成年人。",
+      "verified_level": "B"
+    },
+    "anchor.body-back": {
+      "asset_key": "anchor.body-back",
+      "path": "assets/characters/CHR-A01/canon/CANON-BODY-BACK.png",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+      "bytes": 0,
+      "source": "你的角色母图：照 INSTALL.md 用 character.py 登记后自动填写",
+      "role": "production",
+      "license": "由你填写：自己创作，或已取得书面授权",
+      "release_ok": "待核",
+      "conditions": "占位条目。公开版不带角色图；登记你自己的母图后，这里写入真实字节数、SHA-256、来源和许可。只用你自己创作的虚拟人物，或本人书面同意的成年人。",
+      "verified_level": "B"
+    },
+    "image.control.qwen21fun": {
+      "asset_key": "image.control.qwen21fun",
+      "path": "assets/models/still/controlnet/Qwen-Image-2.1-Fun-Controlnet-Union.safetensors",
+      "sha256": "65d6b66d734da9e7ff5ef04e7db3a133553a52a3f29a7fcb3e9cce8fa21dcfcd",
+      "bytes": 7550979904,
+      "source": "alibaba-pai/Qwen-Image-2.1-Fun-Controlnet-Union@8a470201",
+      "role": "production",
+      "license": "Qwen Research License",
+      "release_ok": "不可",
+      "conditions": "Qwen Research License 第 1.i 条将非商业严格定义为“仅限研究或评估”；公开发布 MV（即使不收钱）不在写明授权范围内，须向 model-business@notice.qwencloud.com 取得书面许可或切换 Apache-2.0 底模。",
+      "verified_level": "A"
+    },
+    "sd.q21fun": {
+      "asset_key": "sd.q21fun",
+      "path": "system/still/q21fun/sd-cli.exe",
+      "sha256": "35b06c863c4f6164806140b2182c10d27c0ca606c9d5625f3bb8c789a7c26c10",
+      "bytes": 67109376,
+      "source": "leejet/stable-diffusion.cpp@da36a8e + local qwen21-union.patch (system/still/q21fun/sources/build-info.json)",
+      "role": "production",
+      "license": "MIT",
+      "release_ok": "可",
+      "conditions": "MIT 许可，允许商用与修改；改版 sd.q21fun 保留三份上游许可与 qwen21-union.patch。",
+      "verified_level": "A"
+    }
+  },
+  "catalog": {
+    "engines_and_generation_models": [
+      {
+        "id": "tela",
+        "name": "Tela 0.5.25 (cu134)",
+        "category": "engine_video",
+        "license": "BUSL-1.1 (converts to Apache-2.0 after 4 years)",
+        "release_ok": "可",
+        "conditions": "个人非商业使用免费；个体或法人连同全部关联方合并 Total Finances（近12个月总营收、累计外部融资、年度运营预算取最高）< 100 万美元可免费用于生产；禁止替 >=100 万美元且无商业许可的第三方代工或托管，禁止作为通用推理 API 对外提供；60 天宽限期仅适用于合法免费起步后途中越线者。",
+        "verified_level": "A"
+      },
+      {
+        "id": "sd-cli",
+        "name": "stable-diffusion.cpp sd-cli (da36a8e & q21fun patched)",
+        "category": "engine_still",
+        "license": "MIT",
+        "release_ok": "可",
+        "conditions": "保留 MIT 版权声明及改版源码补丁说明（system/still/q21fun/sources/）。",
+        "verified_level": "A"
+      },
+      {
+        "id": "minimax-h3-video",
+        "name": "MiniMax-H3 (Ref2VA INT8 & official Video/Audio VAE & Fun-ControlNet-Union-2.0)",
+        "category": "model_video",
+        "license": "MiniMax H3 Community License",
+        "release_ok": "待核",
+        "conditions": "地域排除欧盟、英国、韩国、美国（第 I.5、V.4 条，含本地运行与展示输出）；商用年营收超 2000 万美元需书面授权（IV.1）；自有商用软件界面需标明 MiniMax H3（IV.2）；严禁用输出训练或改进其他 AI 模型（V.3）；公开发布必须显著标明 AI 生成（附件 A.12）。需按 11.10 第 2 条核准地域与官方豁免/答复记录。",
+        "verified_level": "A"
+      },
+      {
+        "id": "minimax-h3-derivatives",
+        "name": "H3 衍生权重 (Singularity V3, Pika pika6, LightX2V light8, 32B NVFP4-AWQ, Video VAE FP16)",
+        "category": "model_video_derivative",
+        "license": "Inherits MiniMax H3 Community License",
+        "release_ok": "待核",
+        "conditions": "继承 MiniMax H3 社区许可全部地域、2000 万美元营收、禁训其他 AI 与 AI 生成标识条款（Singularity V3 模型卡另含作者自述评测属 B 级）。",
+        "verified_level": "A"
+      },
+      {
+        "id": "pika-h3-flex-turbo-hd8-r4",
+        "name": "Pika H3 Flex Turbo (speed.hd8 / turbo8, speed.r4 / lite4)",
+        "category": "model_video_lora",
+        "license": "MiniMax H3 Derived (HF marked other, text pending check)",
+        "release_ok": "待核",
+        "conditions": "属 H3 衍生加速 LoRA，HF 仓库标签为 other，release 项目使用前需核对仓库许可原文。",
+        "verified_level": "star_recheck"
+      },
+      {
+        "id": "anyflow2-and-up3d",
+        "name": "AnyFlow2 4-step LoRA (speed.any4) & 3D Conv Latent Upscaler (up.3d)",
+        "category": "model_video_aux",
+        "license": "Apache-2.0",
+        "release_ok": "可",
+        "conditions": "组件自身为 Apache-2.0 可商用；与 H3 底模联用时最终视频仍受 H3 底模许可管辖。",
+        "verified_level": "A"
+      },
+      {
+        "id": "minimax-h3-image",
+        "name": "MiniMax-H3-Image (W4A8 & H3-Image VAE FP16)",
+        "category": "model_still_candidate",
+        "license": "MiniMax H3-Image Community License",
+        "release_ok": "待核",
+        "conditions": "地域排除欧盟、英国、韩国、美国（V.4 含本地运行与展示）；关联方合并年营收超 100 万美元或对外托管需书面授权（IV.1）；输出不得改进其他 AI 模型（V.3）；视频 H3 豁免不覆盖它，全球公开发布须在 platform.minimax.io/console/license 单独申请 H3-Image 豁免并标明机器生成。",
+        "verified_level": "A"
+      },
+      {
+        "id": "mmh3-8b-clipproj",
+        "name": "mmh3-8b-ClipProj-v3.1.safetensors (NicoLab28/ClipProj-MiniMax-H3)",
+        "category": "model_still_connector",
+        "license": "MIT",
+        "release_ok": "可",
+        "conditions": "42 MB 文本编码器投影层，需用户批准下载后用于实验 I15。",
+        "verified_level": "A"
+      },
+      {
+        "id": "qwen-image-2.1-family",
+        "name": "Qwen-Image-2.1 (官方底模、chatrlabs 合并版、官方 VAE、Fun-ControlNet-Union、outfit-swap 换装适配器)",
+        "category": "model_still",
+        "license": "Qwen Research License",
+        "release_ok": "不可",
+        "conditions": "第 1.i 条将非商业限定为“仅限研究或评估”；公开发布 MV（无论是否收费）均需事先向 model-business@notice.qwencloud.com 取得书面许可，否则仅限 internal 项目评估。",
+        "verified_level": "A"
+      },
+      {
+        "id": "chr-a01-canon-anchors",
+        "name": "角色身份母图（8 张，你自己的）",
+        "category": "character_canon",
+        "license": "由你填写：自己创作，或已取得书面授权",
+        "release_ok": "待核",
+        "conditions": "占位条目。公开版不带角色图；登记你自己的母图后，这里写入真实字节数、SHA-256、来源和许可。只用你自己创作的虚拟人物，或本人书面同意的成年人。",
+        "verified_level": "B"
+      },
+      {
+        "id": "chr-a01-character-loras",
+        "name": "自训角色 LoRA（可选，你自己的）",
+        "category": "character_lora",
+        "license": "取决于底模许可，以及训练图来源方的条款",
+        "release_ok": "不可",
+        "conditions": "占位条目。角色 LoRA 的许可受两头约束：底模的许可，和训练图来源平台的条款（不少平台不许拿输出训练模型）。两头都拿到许可之前按“不可”处理。",
+        "verified_level": "B"
+      },
+      {
+        "id": "apache2-still-candidates",
+        "name": "Qwen-Image-Edit-2511, Qwen-Image-2512, Z-Image, Z-Image-Turbo",
+        "category": "model_still_commercial_alt",
+        "license": "Apache-2.0",
+        "release_ok": "可",
+        "conditions": "可商用底模备选路线（候选 C/D）；切换后需重新验证四趟生图且不挂未获授权的旧 LoRA。",
+        "verified_level": "A"
+      },
+      {
+        "id": "pending-core-encoders-and-vaes",
+        "name": "qwen3vl_8b_int8_convrot, Plato Key, texture-fix VAE, Ostris VAE, RelayVSR x2, TaoMate-RefVSR, MiniMax-H3-GGUF 32B",
+        "category": "model_pending_audit",
+        "license": "待核",
+        "release_ok": "待核",
+        "conditions": "上游许可全文未核清；internal 评估可用，release 项目在核清前一律拦截。",
+        "verified_level": "star_recheck"
+      },
+      {
+        "id": "gated-unverified-still-models",
+        "name": "Krea-2, FLUX.3 Klein, Ideogram 4.6 dev",
+        "category": "model_excluded_candidate",
+        "license": "Gated Community License / Unverified",
+        "release_ok": "待核",
+        "conditions": "需登录的受限社区许可或未核清条款，本方案不下载。",
+        "verified_level": "star_recheck"
+      }
+    ],
+    "qc_models": [
+      {
+        "id": "auraface-v1",
+        "name": "AuraFace-v1 (glintr100.onnx / r100)",
+        "category": "qc_identity",
+        "license": "Apache-2.0",
+        "release_ok": "可",
+        "conditions": "release 项目唯一允许启用的人脸特征模型；不可使用其仓库附带的 scrfd/det_10g 检测器，须配 YuNet。",
+        "verified_level": "A"
+      },
+      {
+        "id": "insightface-buffalo-l",
+        "name": "InsightFace 预训练模型 (w600k_r50.onnx, det_10g.onnx)",
+        "category": "qc_identity",
+        "license": "Code MIT; Pretrained Weights Non-Commercial Research Only",
+        "release_ok": "不可",
+        "conditions": "仅限 internal 项目内部调参评估，release 项目禁用。",
+        "verified_level": "A"
+      },
+      {
+        "id": "yunet-opencv-zoo",
+        "name": "OpenCV Zoo YuNet (face_detection_yunet_2026may.onnx)",
+        "category": "qc_face_detector",
+        "license": "MIT",
+        "release_ok": "可",
+        "conditions": "release 项目替代 det_10g 的商用合规检测器（约 230 KB）；大特写先缩放至 10–300px 人脸范围再检测，并重标阈值（I7）。",
+        "verified_level": "A"
+      },
+      {
+        "id": "mediapipe-face-landmarker",
+        "name": "MediaPipe Face Landmarker (face_landmarker.task)",
+        "category": "qc_landmarks",
+        "license": "Code Apache-2.0; model card license unspecified ★",
+        "release_ok": "待核",
+        "conditions": "公开发布前需复核 Google MediaPipe 模型权重许可页原文。",
+        "verified_level": "star_recheck"
+      },
+      {
+        "id": "dwpose",
+        "name": "DWPose",
+        "category": "qc_pose_aux",
+        "license": "Code Apache-2.0; weight license unspecified ★",
+        "release_ok": "待核",
+        "conditions": "仅作姿态辅助提示（手 AP 0.621），release 项目公开前需复核权重许可。",
+        "verified_level": "star_recheck"
+      },
+      {
+        "id": "rtmpose",
+        "name": "RTMPose (mmpose)",
+        "category": "qc_pose_aux",
+        "license": "Apache-2.0",
+        "release_ok": "可",
+        "conditions": "2D 骨架提取备选，Apache-2.0 合规。",
+        "verified_level": "A"
+      },
+      {
+        "id": "syncnet",
+        "name": "SyncNet (stable_syncnet.pt)",
+        "category": "qc_lipsync_aux",
+        "license": "待核 ★",
+        "release_ok": "不可",
+        "conditions": "仅限 internal 内部辅助参考，不进 release 生产链，也不作通过门槛。",
+        "verified_level": "star_recheck"
+      },
+      {
+        "id": "kimmel-unwa-bleedless",
+        "name": "kimmel_unwa_ft2_bleedless (本机人声分离权重)",
+        "category": "audio_separation",
+        "license": "待核 ★",
+        "release_ok": "待核",
+        "conditions": "release 项目使用前须核清权重许可；若核不清则改用 HF 标 MIT 的 Kimberley Mel-Band RoFormer。",
+        "verified_level": "star_recheck"
+      }
+    ],
+    "motion_graphics_and_fonts": [
+      {
+        "id": "openfilm",
+        "name": "OpenFilm (0.2.7 / 0.5.8)",
+        "category": "motion_graphics",
+        "license": "MIT",
+        "release_ok": "可",
+        "conditions": "仅用于输出透明文字与平面图形层，严禁送入真人视频画面以免降为 8-bit JPEG。",
+        "verified_level": "A"
+      },
+      {
+        "id": "gsap",
+        "name": "GSAP (含 SplitText, MorphSVG)",
+        "category": "motion_graphics",
+        "license": "GSAP Standard 'No Charge' License",
+        "release_ok": "可",
+        "conditions": "免费用于商业视频渲染，不得用于开发与 Webflow/GSAP 竞争的无代码可视化动画构建产品。",
+        "verified_level": "A"
+      },
+      {
+        "id": "web-mg-libs",
+        "name": "three.js, lottie-web, flubber, troika",
+        "category": "motion_graphics",
+        "license": "MIT",
+        "release_ok": "可",
+        "conditions": "保留 MIT 版权声明，确保同一时间 t 纯函数确定性渲染。",
+        "verified_level": "A"
+      },
+      {
+        "id": "hyperframes",
+        "name": "HyperFrames",
+        "category": "motion_graphics_alt",
+        "license": "Apache-2.0",
+        "release_ok": "可",
+        "conditions": "OpenFilm 的 Apache-2.0 备用方案。",
+        "verified_level": "A"
+      },
+      {
+        "id": "ofl-fonts",
+        "name": "Pretendard, 思源黑体 (Source Han Sans), Spoqa Han Sans",
+        "category": "fonts",
+        "license": "SIL Open Font License 1.1",
+        "release_ok": "可",
+        "conditions": "可自由用于商业视频烧录与封面排版，在 assets/fonts/ 保留 OFL 1.1 许可文本，不得单独售卖字体文件本身。",
+        "verified_level": "A"
+      }
+    ],
+    "3d_vfx_edit_and_audio_tools": [
+      {
+        "id": "blender",
+        "name": "Blender 5.3.1",
+        "category": "3d_stage_compositor",
+        "license": "GPL-2.0-or-later (program); rendered output owned by creator",
+        "release_ok": "可",
+        "conditions": "渲染图像与 EXR 序列完全归创作者所有；带 H3 画面合成必须强制设为 Standard 视图（禁用 AgX）。",
+        "verified_level": "A"
+      },
+      {
+        "id": "blenderdmx",
+        "name": "BlenderDMX 2.3.2",
+        "category": "3d_lighting",
+        "license": "GPL-3.0",
+        "release_ok": "可",
+        "conditions": "作为 Blender 插件驱动演唱会灯光渲染，画面产物不受 GPL 传染；第三方厂商 GDTF 灯具文件按各厂商许可核对。",
+        "verified_level": "A"
+      },
+      {
+        "id": "sam2",
+        "name": "SAM 2 (Code + Weights)",
+        "category": "vfx_matting",
+        "license": "Apache-2.0",
+        "release_ok": "可",
+        "conditions": "代码与权重均为 Apache-2.0，可商用抠人。",
+        "verified_level": "A"
+      },
+      {
+        "id": "birefnet",
+        "name": "BiRefNet (HR)",
+        "category": "vfx_matting",
+        "license": "MIT (author states weights commercially usable ★)",
+        "release_ok": "可",
+        "conditions": "作者声明权重可商用；片子公开发布前需再读一遍仓库原页确认权重条款无变更。",
+        "verified_level": "star_recheck"
+      },
+      {
+        "id": "vitmatte",
+        "name": "ViTMatte",
+        "category": "vfx_matting_alt",
+        "license": "Code MIT; weight license unspecified ★",
+        "release_ok": "待核",
+        "conditions": "发丝边缘精修备选，公开发布前须核实预训练权重许可。",
+        "verified_level": "star_recheck"
+      },
+      {
+        "id": "pymatting",
+        "name": "pymatting",
+        "category": "vfx_despill",
+        "license": "MIT",
+        "release_ok": "可",
+        "conditions": "用于抠像边缘去溢色，MIT 可商用。",
+        "verified_level": "A"
+      },
+      {
+        "id": "tapnet-opencv-tracking",
+        "name": "TAPIR, BootsTAPIR, TAPNext & OpenCV Optical Flow (DIS)",
+        "category": "vfx_tracking",
+        "license": "Apache-2.0",
+        "release_ok": "可",
+        "conditions": "代码与权重均为 Apache-2.0，可商用点跟踪与光流计算。",
+        "verified_level": "A"
+      },
+      {
+        "id": "depth-anything-apache2-subset",
+        "name": "Depth Anything V2 Small, Video Depth Anything Small, Depth Anything 3 (Base / Small / Metric-Large / Mono-Large)",
+        "category": "vfx_depth",
+        "license": "Apache-2.0",
+        "release_ok": "可",
+        "conditions": "仅限明确标注 Apache-2.0 的 Small / DA3 指定型号（严禁混用非商用的 V2/VDA Base & Large 或 DA3 Large/Giant）。",
+        "verified_level": "A"
+      },
+      {
+        "id": "raft-searaft",
+        "name": "RAFT / SEA-RAFT",
+        "category": "vfx_optical_flow",
+        "license": "Code BSD-3-Clause; weight license unspecified ★",
+        "release_ok": "待核",
+        "conditions": "release 项目优先用 Apache-2.0 的 OpenCV DIS 光流；若用 RAFT 权重须先核清许可。",
+        "verified_level": "star_recheck"
+      },
+      {
+        "id": "rife-colmap-moderngl",
+        "name": "RIFE 4.25 (MIT), COLMAP (BSD-3), ModernGL (MIT), gl-transitions (443 MIT + BSD-2/3)",
+        "category": "vfx_edit_tools",
+        "license": "MIT / BSD-2-Clause / BSD-3-Clause",
+        "release_ok": "可",
+        "conditions": "gl-transitions 仅作算法参考在 post.py float32 中重写，保留原作者署名；RIFE 绝不用于修补真人慢动作手脚。",
+        "verified_level": "A"
+      },
+      {
+        "id": "color-delivery-qc-tools",
+        "name": "OpenColorIO (BSD-3), OpenTimelineIO (Apache-2.0), PySceneDetect (BSD-3), VMAF (BSD+Patent), EA IRIS (BSD-3), EasyOCR (Apache-2.0), c2patool (Apache-2.0/MIT)",
+        "category": "delivery_and_qc_tools",
+        "license": "BSD-3-Clause / Apache-2.0 / MIT",
+        "release_ok": "可",
+        "conditions": "EA IRIS 仅作闪光预筛，未经正式送检不得对外宣称“通过 Harding 测试”。",
+        "verified_level": "A"
+      },
+      {
+        "id": "music-analysis-tools",
+        "name": "Beat This (MIT), all-in-one (MIT), Kimberley Mel-Band RoFormer (MIT), Demucs (MIT), librosa (ISC), WhisperX / stable-ts, kresnik/wav2vec2-large-xlsr-korean (Apache-2.0)",
+        "category": "audio_analysis",
+        "license": "MIT / ISC / BSD-2-Clause / Apache-2.0",
+        "release_ok": "可",
+        "conditions": "音乐节拍、段落、干声分离与逐字对齐商用合规工具链。",
+        "verified_level": "A"
+      },
+      {
+        "id": "cc0-ccby-3d-assets",
+        "name": "Poly Haven (CC0), ambientCG (CC0), Sketchfab / Objaverse (CC0 or CC-BY-4.0 subset only)",
+        "category": "3d_assets_and_textures",
+        "license": "CC0-1.0 / CC-BY-4.0",
+        "release_ok": "可",
+        "conditions": "每件可见 3D 资产必须登记进 credits.json；CC-BY-4.0 资产须按第 3(a) 条完整记录作者、标题、许可链接与修改说明。",
+        "verified_level": "A"
+      },
+      {
+        "id": "conditional-gated-3d-vfx",
+        "name": "SAM 3, VGGT 1B-Commercial, SAM 3D Body",
+        "category": "vfx_conditional",
+        "license": "Custom Gated / Commercial Application Required ★",
+        "release_ok": "待核",
+        "conditions": "需登录申请商业授权或逐条核清人体网格许可后方可接入。",
+        "verified_level": "star_recheck"
+      }
+    ],
+    "banned_and_non_commercial": [
+      {
+        "id": "MatAnyone",
+        "name": "MatAnyone (1 & 2)",
+        "category": "banned_non_commercial_matting",
+        "license": " NTU S-Lab Non-Commercial License",
+        "release_ok": "禁用",
+        "conditions": "权重与代码限非商用，改用 Apache-2.0 的 SAM 2 + BiRefNet。",
+        "verified_level": "A"
+      },
+      {
+        "id": "CoTracker3",
+        "name": "CoTracker3",
+        "category": "banned_non_commercial_tracking",
+        "license": "CC-BY-NC-4.0 (Non-Commercial Weights)",
+        "release_ok": "禁用",
+        "conditions": "跟踪权重非商用，改用 Blender 平面跟踪 + Apache-2.0 的 BootsTAPIR。",
+        "verified_level": "A"
+      },
+      {
+        "id": "SMPL",
+        "name": "SMPL / SMPL-X / MANO / WHAM / TRAM / HaMeR / WiLoR",
+        "category": "banned_non_commercial_body_mesh",
+        "license": "Max Planck SMPL Non-Commercial Academic License",
+        "release_ok": "禁用",
+        "conditions": "全系人体参数网格限非商用研究，严禁进入 LMV 姿态或预演流程。",
+        "verified_level": "A"
+      },
+      {
+        "id": "GVHMR",
+        "name": "GVHMR",
+        "category": "banned_non_commercial_mocap",
+        "license": "Non-Commercial & Excludes Entertainment Animation",
+        "release_ok": "禁用",
+        "conditions": "许可限非商用且明确排除娱乐动画用途，禁用。",
+        "verified_level": "A"
+      },
+      {
+        "id": "Remotion",
+        "name": "Remotion",
+        "category": "banned_commercial_terms_mg",
+        "license": "Remotion License (paid for for-profit >3 people)",
+        "release_ok": "禁用",
+        "conditions": "超过 3 人营利组织需付费且版本条款变动，图形层统一用 MIT 的 OpenFilm。",
+        "verified_level": "A"
+      },
+      {
+        "id": "ProPainter",
+        "name": "ProPainter",
+        "category": "banned_non_commercial_inpaint",
+        "license": "NTU S-Lab License 1.0 (Non-Commercial)",
+        "release_ok": "禁用",
+        "conditions": "非商用且会涂改视频像素，禁用。",
+        "verified_level": "A"
+      },
+      {
+        "id": "IC-Light",
+        "name": "IC-Light",
+        "category": "banned_human_pixel_redraw",
+        "license": "Non-Commercial / Generative Relighting",
+        "release_ok": "禁用",
+        "conditions": "违反硬规则第 13 条“不让第二个生成模型重画人”，禁用。",
+        "verified_level": "A"
+      },
+      {
+        "id": "CodeFormer",
+        "name": "CodeFormer",
+        "category": "banned_face_restoration",
+        "license": "NTU S-Lab License 1.0 (Non-Commercial)",
+        "release_ok": "禁用",
+        "conditions": "非商用且人脸增强会抹除角色的五官特征，严禁在后期做人脸修复。",
+        "verified_level": "A"
+      },
+      {
+        "id": "SeedVR2",
+        "name": "SeedVR2",
+        "category": "banned_generative_upscaler",
+        "license": "Generative Video Super-Resolution (alters human pixels)",
+        "release_ok": "禁用",
+        "conditions": "会重绘人脸与人体像素，违反硬规则第 13 条与 11.3，列为 Q 级隔离淘汰。",
+        "verified_level": "A"
+      },
+      {
+        "id": "color-matcher",
+        "name": "color-matcher",
+        "category": "banned_gpl_library",
+        "license": "GPL-3.0",
+        "release_ok": "禁用",
+        "conditions": "GPL 库不并入自有 Python 调色代码，镜头间匹配由 post.py 自行实现线性曝光与增益拉齐。",
+        "verified_level": "A"
+      },
+      {
+        "id": "madmom",
+        "name": "madmom (pretrained models)",
+        "category": "banned_non_commercial_audio",
+        "license": "CC-BY-NC-SA (Non-Commercial Model Weights)",
+        "release_ok": "禁用",
+        "conditions": "模型权重非商用，节拍跟踪改用 MIT 的 Beat This。",
+        "verified_level": "A"
+      },
+      {
+        "id": "MMAudio",
+        "name": "MMAudio",
+        "category": "banned_non_commercial_sfx",
+        "license": "Non-Commercial Weights",
+        "release_ok": "禁用",
+        "conditions": "AI 音效权重非商用，音效版仅用自录、自合成或 CC0 素材库。",
+        "verified_level": "A"
+      },
+      {
+        "id": "AudioCraft",
+        "name": "AudioCraft / AudioGen / MusicGen Weights",
+        "category": "banned_non_commercial_sfx",
+        "license": "CC-BY-NC-4.0 (Non-Commercial Weights)",
+        "release_ok": "禁用",
+        "conditions": "权重非商用，禁止用于生成成品音效或配乐。",
+        "verified_level": "A"
+      },
+      {
+        "id": "HunyuanVideo-Foley",
+        "name": "HunyuanVideo-Foley",
+        "category": "banned_geo_restricted_sfx",
+        "license": "Tencent Hunyuan Community License (excludes EU/UK/KR)",
+        "release_ok": "禁用",
+        "conditions": "地域排除欧盟、英国、韩国，音效不采用 AI 模型。",
+        "verified_level": "A"
+      },
+      {
+        "id": "After-Effects-2027-local-modified",
+        "name": "After Effects 2027 (本机主程序库数字签名异常副本)",
+        "category": "banned_tampered_binary",
+        "license": "Proprietary (local binary digital signature mismatch / modified)",
+        "release_ok": "禁用",
+        "conditions": "本机已装 AE 27.0 主程序库数字签名校验失败（文件被篡改），严禁接入流程；仅当用户更换为正版有效授权且数字签名校验通过后，方可经 aerender 桥接透明图层（G6）。",
+        "verified_level": "A"
+      },
+      {
+        "id": "Cinema-4D-2026-local-unverified",
+        "name": "Cinema 4D 2026 (本机许可状态不明副本)",
+        "category": "banned_unverified_proprietary",
+        "license": "Proprietary (license status unverified)",
+        "release_ok": "禁用",
+        "conditions": "本机 C4D 2026 授权状态未核实，不进流程；3D 与舞台灯光统一使用 Blender 5.3.1。",
+        "verified_level": "A"
+      },
+      {
+        "id": "other-non-commercial-or-unsafe-tools",
+        "name": "UniDepth, MASt3R, LBM, Depth Anything V2/VDA Base & Large, DA3 Large & Giant, MusePose, OpenPose, SongFormer (MuQ), RobustVideoMatting (GPL), Sammie-Roto-2 (GPL), HandRefiner, DiffuEraser, ReCamMaster, LatentSync, MuseTalk, ComfyUI, blender-mcp, houdini-rpc, removevideobg, video-editor-skills (CC BY-NC), OpenMontage (AGPL-3.0)",
+        "category": "banned_misc",
+        "license": "Non-Commercial / GPL-AGPL / Unsafe Local Port / Cloud Upload / Second Human Redraw Model",
+        "release_ok": "禁用",
+        "conditions": "分别因非商用权重、GPL/AGPL 代码传染、重绘人物像素、第二个对口型视频模型、废弃 ComfyUI、无认证本地端口或上传云端而全面禁用。",
+        "verified_level": "A"
+      }
+    ]
+  }
+}

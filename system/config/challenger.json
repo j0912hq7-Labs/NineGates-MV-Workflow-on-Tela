@@ -1,0 +1,11 @@
+{
+  "path": "assets/models/tela/diffusion_models/Minimax-h3_Singularity_ref2va_v3_pruned_int8.safetensors",
+  "sha256": "3aa181e678330a715906865a68e6189fcc1202498092e9b98fe2e7eec095230c",
+  "bytes": 20967647456,
+  "repo": "DataifyResearch/Minimax-h3_Singularity_V3",
+  "revision": "84f681f33ae00fe194b508392da926555b502e95",
+  "source": "DataifyResearch/Minimax-h3_Singularity_V3 (rev 84f681f3)",
+  "license": "MiniMax H3 Community License (excludes EU/UK/KR/US)",
+  "release_ok": "待核",
+  "role": "candidate"
+}

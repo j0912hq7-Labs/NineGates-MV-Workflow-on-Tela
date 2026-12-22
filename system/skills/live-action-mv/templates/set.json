@@ -1,0 +1,72 @@
+{
+  "id": "SET-01",
+  "name": "弧形天幕棚",
+  "size_m": [12, 9, 5],
+  "coords": "原点在她脚下，x 向画右，y 远离镜头，z 向上，单位米（和 Blender 一致）",
+  "objects": [
+    {
+      "id": "OBJ-TV",
+      "what": "左侧老电视墙",
+      "pos_m": [-4, 2, 0],
+      "height_m": 3.2
+    }
+  ],
+  "people": [
+    {
+      "id": "CHR",
+      "pos_m": [0, 0, 0],
+      "facing": "正面"
+    }
+  ],
+  "camera_zone": "正面扇形 120 度，距人 2 到 8 米",
+  "axis": "左右轴，机位不越过背后",
+  "lights": [
+    {
+      "id": "KEY",
+      "type": "LED 灯条",
+      "pos_m": [-2.2, -2.2, 2.4],
+      "soft": false,
+      "kelvin": 3200
+    },
+    {
+      "id": "FILL",
+      "type": "大柔光",
+      "pos_m": [2.5, -2.5, 1.8],
+      "soft": true,
+      "kelvin": 4300
+    },
+    {
+      "id": "RIM",
+      "type": "聚光",
+      "pos_m": [0.5, 2.5, 3.5],
+      "soft": false,
+      "kelvin": 6500
+    },
+    {
+      "id": "WALL",
+      "type": "背墙灯条，入画",
+      "pos_m": [0, 4, 2.5],
+      "soft": true,
+      "kelvin": null
+    },
+    {
+      "id": "BEAM-A",
+      "type": "摇头光束",
+      "pos_m": [-3, 3, 4.8],
+      "soft": false,
+      "kelvin": 6500
+    }
+  ],
+  "screens": [
+    {
+      "id": "LED-1",
+      "size_m": [8, 4],
+      "content": "graphics/led_a"
+    }
+  ],
+  "materials": {
+    "floor": "黑色亮面",
+    "wall": "哑光白"
+  },
+  "dirt": "轻烟，只在光束里"
+}
