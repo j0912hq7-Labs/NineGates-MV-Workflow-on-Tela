@@ -1,0 +1,15 @@
+# Installed by install.cmd
+/system/python312/
+/system/qc/
+/system/media/
+/system/tela/
+/system/still/
+
+# Yours: model weights, character stills, films, jobs, caches, old records
+/assets/
+/projects/
+/var/
+/archive/
+
+__pycache__/
+*.pyc

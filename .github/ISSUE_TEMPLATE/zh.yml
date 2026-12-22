@@ -1,0 +1,60 @@
+name: 问题反馈和实机结果 / Feedback and test results
+description: 安装、出图、出视频、剪辑交付时遇到的问题，或者你在自己机器上跑出来的结果。中文、英文、韩文都行。
+title: "[反馈] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        谢谢你来试九闸 NineGates。写清下面几项，我能更快找到原因。
+
+        **别贴角色图、歌曲、歌词和项目文件。** 命令输出里如果有你不想公开的路径，先抹掉。
+
+        Thanks for trying NineGates. Chinese, English and Korean are all fine. Please do not attach character images, songs, lyrics or project files.
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 反馈类型 / Kind
+      options:
+        - 安装或下载 / Install or download
+        - 定妆出图 / Stills
+        - 视频和口型 / Video and lip-sync
+        - 剪辑、图形、3D、交付 / Edit, graphics, 3D, delivery
+        - 批准账本、显卡锁、登记表 / Approvals, GPU lock, registry
+        - 文档写错了 / Docs are wrong
+        - 我在自己机器上跑的结果 / Results on my machine
+        - 建议 / Suggestion
+    validations:
+      required: true
+
+  - type: input
+    id: machine
+    attributes:
+      label: 系统、显卡和驱动 / OS, GPU and driver
+      placeholder: Windows 11 24H2，RTX 4080 16 GB，驱动 591.12
+    validations:
+      required: true
+
+  - type: input
+    id: commit
+    attributes:
+      label: 仓库提交号或下载日期 / Commit or download date
+      placeholder: 例如 a1b2c3d，或者“12 月 23 日下载的 ZIP”
+    validations:
+      required: false
+
+  - type: textarea
+    id: what
+    attributes:
+      label: 你跑了什么，看到了什么 / What you ran and what you saw
+      description: 贴上命令和完整输出。`.\LMV.cmd doctor` 的输出通常很有用。
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 你本来想得到什么 / What you expected
+    validations:
+      required: false

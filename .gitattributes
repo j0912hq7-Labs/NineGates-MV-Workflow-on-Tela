@@ -1,0 +1,3 @@
+# Keep every file byte for byte. The skill core must stay LF, install.ps1 must stay CRLF with a BOM,
+# and SHA256SUMS.txt lists exact bytes. Without this, Git for Windows may rewrite line endings on checkout.
+* -text
