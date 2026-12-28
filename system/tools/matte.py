@@ -1,4 +1,4 @@
-"""LMV 7.0 Person Matte Runner, `signalstats` Alpha Validator, and 3-Background Contact-Sheet QC.
+"""LMV Person Matte Runner, `signalstats` Alpha Validator, and 3-Background Contact-Sheet QC.
 
 Supports:
 - FFmpeg 4:4:4 `chromakey` (`yuva444p` pure-background mode, preserving full 4:4:4 chroma resolution);
@@ -210,7 +210,7 @@ def _resolve_safe_project_dir(
     if not raw or "\x00" in raw:
         raise ValueError("--project 不能为空")
     norm_raw = raw[4:] if raw.startswith("\\\\?\\") else raw
-    if re.match(r"^[cCeEfF]:", norm_raw):
+    if norm_raw[:2].upper() in site_policy.DRIVES:
         raise ValueError(f"硬规则 19 拦截: --project 禁止指向 受保护的盘 ({raw!r})")
     if any(seg == ".." for seg in re.split(r"[\\/]+", norm_raw)):
         raise ValueError(f"路径穿越拦截: --project 禁止包含 '..' ({raw!r})")
@@ -327,92 +327,52 @@ def _verify_registered_weight(
     return (matched_key or "", matched_row, actual_sha)
 
 
+def _begin(project: str | os.PathLike[str] | None, dst_dir: Path, prefix: str) -> tuple[Path, Any]:
+    """(the film these mattes are made for, how to hear him while they are made). Asked before the old pictures are touched."""
+    import flow as line_rules  # `flow` is the optical flow in here
+    import reel
+    film = reel.film_of(project, dst_dir)
+    reel.keep_off(dst_dir.glob(f"{prefix}*.png"), film)
+    if not state_db.is_strict(film):
+        return film, lambda: True
+    line_rules.house_rules(film)
+    return film, line_rules.stop_heard(film)
+
+
 def _register_matte_sequence_in_state_db(
-    project: str | os.PathLike[str] | None,
+    film: Path,
+    source: Path,
     frames: Sequence[Path],
     *,
-    out_dir: Path,
     prefix: str,
-    method: str,
-    license_tier: str,
-    extra_meta: Mapping[str, Any] | None = None,
+    release_ok: str,
     root: Path = DEFAULT_ROOT,
-) -> dict[str, Any] | None:
-    """Persist deterministic `.seq.manifest` and register `kind='matte'` in `state.db` when `state.db` exists."""
-    if project is None or not str(project).strip() or state_db is None or not frames:
-        return None
-    proj_dir = _resolve_safe_project_dir(project, root=root)
-    if not state_db._db_exists(proj_dir):
-        return None
-
-    meta = state_db.get_project_meta(proj_dir)
-    db_tier = str(meta.get("license_tier") or "internal").strip().lower() if isinstance(meta, Mapping) else "internal"
-    eff_tier = "release" if (db_tier == "release" and license_tier == "release") else "internal"
-
+    **more: Any,
+) -> dict[str, Any]:
+    """Write the mattes into the ledger of the film as one sequence. The clip they were cut from is named when the ledger knows it."""
+    import reel
+    if state_db.is_strict(film):
+        import flow as line_rules
+        line_rules.house_rules(film)  # what he typed in the last seconds counts as well
     seq_files = sorted((Path(f).resolve() for f in frames), key=lambda p: p.name)
-    manifest_lines = [f"{fp.name} {_sha256_file(fp)}\n" for fp in seq_files]
-    manifest_bytes = "".join(manifest_lines).encode("utf-8")
-    seq_sha = hashlib.sha256(manifest_bytes).hexdigest()
+    body = "".join(f"{fp.name} {_sha256_file(fp)}\n" for fp in seq_files).encode("utf-8")
+    seq_sha = hashlib.sha256(body).hexdigest()
 
-    mf_dir = _assert_safe_write_path(proj_dir / ".manifests", root=root, is_dir=True, context="seq_manifest_dir")
+    mf_dir = _assert_safe_write_path(film / ".manifests", root=root, is_dir=True, context="seq_manifest_dir")
     mf_dir.mkdir(parents=True, exist_ok=True)
-    mf_path = _assert_safe_write_path(
-        mf_dir / f"{seq_sha}.seq.manifest",
-        root=root,
-        is_dir=False,
-        context="seq_manifest_file",
-    )
+    mf_path = _assert_safe_write_path(mf_dir / f"{seq_sha}.seq.manifest", root=root, is_dir=False, context="seq_manifest_file")
     if not (mf_path.is_file() and _sha256_file(mf_path) == seq_sha):
         tmp_mf = mf_dir / f"{seq_sha}.tmp.{os.getpid()}.seq.manifest"
-        tmp_mf.write_bytes(manifest_bytes)
+        tmp_mf.write_bytes(body)
         os.replace(tmp_mf, mf_path)
 
-    seq_pattern = str(out_dir / f"{prefix}####.png")
-    state_db.register_artifact(
-        proj_dir,
-        path=mf_path,
-        kind="matte",
-        sha256=seq_sha,
-        is_trial=False,
-        license_tier=eff_tier,
-        metadata={
-            "tool": "matte.py",
-            "method": method,
-            "is_sequence": True,
-            "sequence_pattern": seq_pattern,
-            "sequence_dir": str(out_dir),
-            "frame_count": len(seq_files),
-            "release_ok": "可" if eff_tier == "release" else "待核",
-            "role": "production",
-            **(dict(extra_meta) if extra_meta else {}),
-        },
-        recorded_by="matte.py",
-    )
+    clip = _sha256_file(source) if source.is_file() else ""
+    about = dict(tool="matte.py", release_ok=release_ok, parents=[clip] if clip and state_db.get_artifact(film, clip) else [], **more)
+    reel.book(film, mf_path, "matte", "matte.py", is_sequence=True, sequence_pattern=str(seq_files[0].parent / f"{prefix}####.png"),
+              sequence_dir=str(seq_files[0].parent), frame_count=len(seq_files), **about)
     if len(seq_files) == 1:
-        f0_sha = _sha256_file(seq_files[0])
-        if f0_sha != seq_sha:
-            state_db.register_artifact(
-                proj_dir,
-                path=seq_files[0],
-                kind="matte",
-                sha256=f0_sha,
-                is_trial=False,
-                license_tier=eff_tier,
-                metadata={
-                    "tool": "matte.py",
-                    "method": method,
-                    "release_ok": "可" if eff_tier == "release" else "待核",
-                    "role": "production",
-                    **(dict(extra_meta) if extra_meta else {}),
-                },
-                recorded_by="matte.py",
-            )
-    return {
-        "registered": True,
-        "manifest_sha256": seq_sha,
-        "manifest_path": str(mf_path),
-        "frame_count": len(seq_files),
-    }
+        reel.book(film, seq_files[0], "matte", "matte.py", **about)
+    return {"registered": True, "manifest_sha256": seq_sha, "manifest_path": str(mf_path), "frame_count": len(seq_files), "project": film.name}
 
 
 def _imwrite_png_unicode(path: Path, img: np.ndarray) -> None:
@@ -566,6 +526,7 @@ def extract_chromakey_matte(
         raise ValueError(f"chromakey 参数超出范围: similarity={similarity}, blend={blend}")
 
     hex_c = _normalize_hex_color(key_color)
+    film, listen = _begin(project, dst_dir, prefix)
     dst_dir.mkdir(parents=True, exist_ok=True)
     for old_png in dst_dir.glob(f"{prefix}*.png"):
         old_png.unlink()
@@ -599,21 +560,23 @@ def extract_chromakey_matte(
         is_dir=False,
         context="chromakey_log",
     )
-    res = job_proc.run_in_job(cmd, cwd=dst_dir, env=env, log_file=log_p, timeout=timeout)
+    res = job_proc.run_in_job(cmd, cwd=dst_dir, env=env, log_file=log_p, timeout=timeout, poll_fn=listen)
+    if res.stop_reason:
+        raise RuntimeError(f"遮罩没做完，没有登记：{res.stop_reason}")
     frames = sorted(dst_dir.glob(f"{prefix}*.png"))
     if res.returncode != 0 or not frames:
         err_txt = log_p.read_text(encoding="utf-8", errors="replace") if log_p.is_file() else ""
         raise RuntimeError(f"FFmpeg 4:4:4 chromakey 抠像失败 (rc={res.returncode}): {err_txt.strip()}")
 
     reg_info = _register_matte_sequence_in_state_db(
-        project,
+        film,
+        src,
         frames,
-        out_dir=dst_dir,
         prefix=prefix,
-        method="chromakey",
-        license_tier=tier,
-        extra_meta={"key_color": hex_c},
+        release_ok="可",
         root=root_path,
+        method="chromakey",
+        key_color=hex_c,
     )
     opt = probe_optional_matte_components(root_path, license_tier=tier)
     return MatteResult(
@@ -627,7 +590,8 @@ def extract_chromakey_matte(
         out_dir=str(dst_dir),
         frame_count=len(frames),
         files=[f.name for f in frames],
-        **({"manifest_sha256": reg_info["manifest_sha256"], "state_db_registration": reg_info} if reg_info else {}),
+        manifest_sha256=reg_info["manifest_sha256"],
+        state_db_registration=reg_info,
         optional_checks={
             "sam2": opt["sam2"]["status"],
             "vitmatte": opt["vitmatte"]["status"],
@@ -728,6 +692,7 @@ def extract_birefnet_matte(
             optional_checks={k: v["status"] for k, v in opt.items()},
         )
 
+    film, listen = _begin(project, dst_dir, prefix)
     src = Path(video_or_dir).resolve()
     bgr_frames = _iter_bgr_frames(src)
     dst_dir.mkdir(parents=True, exist_ok=True)
@@ -753,6 +718,8 @@ def extract_birefnet_matte(
         written: list[Path] = []
 
         for idx, bgr in enumerate(bgr_frames):
+            if (why := listen()) is not True:
+                raise RuntimeError(f"遮罩做到第 {idx} 张停下了，没有登记：{why}")
             h, w = bgr.shape[:2]
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
             resized = cv2.resize(rgb, (in_w, in_h), interpolation=cv2.INTER_LINEAR)
@@ -783,8 +750,10 @@ def extract_birefnet_matte(
         return written
 
     if use_gpu:
+        import flow as line_rules
         lock_file = root_path / "var" / "gpu.lock"
         with job_proc.GpuLock(lock_file, host="lmv", job=f"birefnet_{dst_dir.name}", wait=True):
+            line_rules.house_rules(film)
             job_proc.system_resources(root_path, enforce=True)
             vram = job_proc.query_gpu_vram_mib(lock_file, force_unlocked_check=True)
             if vram.get("unowned_vram_alert"):
@@ -797,14 +766,14 @@ def extract_birefnet_matte(
 
     model_sha = _sha256_file(model_p)
     reg_info = _register_matte_sequence_in_state_db(
-        project,
+        film,
+        src,
         written_files,
-        out_dir=dst_dir,
         prefix=prefix,
-        method="birefnet",
-        license_tier=tier,
-        extra_meta={"model_sha256": model_sha},
+        release_ok="可" if tier == "release" else "待核",
         root=root_path,
+        method="birefnet",
+        model_sha256=model_sha,
     )
     return MatteResult(
         ok=True,
@@ -816,7 +785,8 @@ def extract_birefnet_matte(
         out_dir=str(dst_dir),
         frame_count=len(written_files),
         files=[f.name for f in written_files],
-        **({"manifest_sha256": reg_info["manifest_sha256"], "state_db_registration": reg_info} if reg_info else {}),
+        manifest_sha256=reg_info["manifest_sha256"],
+        state_db_registration=reg_info,
         optional_checks={
             "sam2": opt["sam2"]["status"],
             "vitmatte": opt["vitmatte"]["status"],
@@ -1093,7 +1063,7 @@ def generate_three_bg_contact_sheet(
 def main(argv: Sequence[str] | None = None) -> int:
     os.environ.update(job_proc.temp_env(DEFAULT_ROOT))
     os.environ["PIP_CACHE_DIR"] = str(DEFAULT_ROOT / "var" / "cache" / "pip")
-    ap = argparse.ArgumentParser(description="LMV 7.0 人物抠像运行器、signalstats 遮罩核验与三底色检视板")
+    ap = argparse.ArgumentParser(description="LMV 人物抠像运行器、signalstats 遮罩核验与三底色检视板")
     ap.add_argument("--input", type=Path, help="输入视频 (yuv444p candidate.mp4) 或帧目录")
     ap.add_argument("--out-dir", type=Path, help="输出灰度遮罩 PNG 序列目录")
     ap.add_argument("--method", default="chromakey", help="抠像方法: chromakey | birefnet | sam2 | vitmatte")
@@ -1102,7 +1072,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--blend", type=float, default=0.04, help="chromakey 边缘柔和过渡 (默认 0.04)")
     ap.add_argument("--onnx-model", type=Path, help="可选已登记的 BiRefNet ONNX 权重路径")
     ap.add_argument("--gpu", action="store_true", help="使用 GPU 推理并获取 var\\gpu.lock")
-    ap.add_argument("--project", type=str, default=None, help="可选项目名或目录（自动从 state.db 推断 license_tier）")
+    ap.add_argument("--project", type=str, default=None, help="片子的文件夹名；遮罩放在片子的文件夹里可以不写")
     ap.add_argument(
         "--license-tier",
         choices=["internal", "release"],
@@ -1119,6 +1089,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = ap.parse_args(list(argv) if argv is not None else None)
 
     try:
+        if args.input and args.out_dir:
+            import reel
+            args.project = reel.film_of(args.project, args.out_dir)
         effective_tier = _resolve_effective_license_tier(args.license_tier, args.project, root=DEFAULT_ROOT)
 
         if args.probe:

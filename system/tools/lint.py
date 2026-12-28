@@ -1,4 +1,4 @@
-"""LMV 7.0 Pre-GPU & Prompt/Schema/Compatibility Linter (`lint.py`).
+"""LMV Pre-GPU & Prompt/Schema/Compatibility Linter (`lint.py`).
 
 Enforces:
 - `17k+5` (`39..226`) frame legality without silent rounding (prints exact rounded-up target)
@@ -29,7 +29,6 @@ import site_policy  # noqa: E402
 import argparse
 import fnmatch
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -41,6 +40,7 @@ ROOT = BASE_DIR.parents[1]
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+import film as fm
 import job_proc
 import learn
 import shots
@@ -1352,7 +1352,7 @@ def lint_still_plan(
     if len(refs) >= 3:
         add_err(
             "E_REF_COUNT",
-            f"严禁三张及以上参考图混喂（检测到 {len(refs)} 张 -r 参考；F36/F39：必须按结构→服装→身份→局部四趟拆开控制）",
+            f"严禁三张及以上参考图混喂（检测到 {len(refs)} 张 -r 参考；F36/F39：一张参考图只管一件事，静图最多两张）",
         )
 
     # Stock VAE check (Defect #5)
@@ -1449,7 +1449,8 @@ def lint_still_plan(
     }
 
 
-def lint_edit_data(edit_obj: Any, *, source_label: str = "edit.json") -> dict[str, Any]:
+def lint_edit_data(edit_obj: Any, project_dir: Path, *, source_label: str = "edit.json") -> dict[str, Any]:
+    """A timeline with nothing missing and nothing twice, made of files that are there. The films in it may still be placeholders."""
     errors: list[dict[str, str]] = []
     warnings: list[dict[str, str]] = []
 
@@ -1470,7 +1471,7 @@ def lint_edit_data(edit_obj: Any, *, source_label: str = "edit.json") -> dict[st
     total_frames = edit_obj.get("total_frames")
     tail_frames = edit_obj.get("tail_frames", 0)
     if isinstance(song, Mapping) and isinstance(song.get("samples"), int) and isinstance(total_frames, int) and isinstance(tail_frames, int):
-        expected_total = math.ceil(song["samples"] / 2000.0) + tail_frames
+        expected_total = fm.song_frames(song["samples"]) + tail_frames
         if total_frames != expected_total:
             add_err(
                 "E_EDIT_SEAM",
@@ -1479,7 +1480,7 @@ def lint_edit_data(edit_obj: Any, *, source_label: str = "edit.json") -> dict[st
 
     clips = edit_obj.get("clips")
     if isinstance(clips, list) and clips:
-        prev_end: int | None = None
+        prev_end = 0
         designed_transitions: set[str] = set()
         for idx, clip in enumerate(clips):
             if not isinstance(clip, Mapping):
@@ -1487,18 +1488,20 @@ def lint_edit_data(edit_obj: Any, *, source_label: str = "edit.json") -> dict[st
             out_f = clip.get("out_frame")
             n_f = clip.get("frames")
             if isinstance(out_f, int) and isinstance(n_f, int):
-                if prev_end is not None and out_f != prev_end:
-                    if out_f < prev_end:
-                        add_err("E_EDIT_SEAM", f"clips[{idx}] ({clip.get('shot')}) out_frame={out_f} 与上一镜结束帧 {prev_end} 重叠")
-                    else:
-                        add_err("E_EDIT_SEAM", f"clips[{idx}] ({clip.get('shot')}) out_frame={out_f} 与上一镜结束帧 {prev_end} 之间存在黑洞缺口")
+                if out_f < prev_end:
+                    add_err("E_EDIT_SEAM", f"clips[{idx}] ({clip.get('shot')}) out_frame={out_f} 与上一镜结束帧 {prev_end} 重叠")
+                elif out_f > prev_end:
+                    add_err("E_EDIT_SEAM", f"第 {prev_end} 到 {out_f - 1} 帧空着：clips[{idx}] ({clip.get('shot')}) 从第 {out_f} 帧才开始")
                 prev_end = out_f + n_f
                 if isinstance(total_frames, int) and prev_end > total_frames:
                     add_err("E_EDIT_SEAM", f"clips[{idx}] 结束帧 {prev_end} 超出 total_frames={total_frames}")
 
+            cmap = clip.get("map")
+            if isinstance(cmap, list) and any(isinstance(a, list) and isinstance(b, list) and len(a) == len(b) == 2 and b[1] - a[1] != b[0] - a[0] for a, b in zip(cmap, cmap[1:])):
+                add_warn("W_RETIMED", f"clips[{idx}] ({clip.get('shot')}) 变速了。这一段要是开口唱，嘴就和歌对不上，改回一帧对一帧")
+
             # Transition budget & handle checks
             tr = clip.get("transition_out")
-            cmap = clip.get("map")
             if isinstance(tr, Mapping):
                 ttype = str(tr.get("type", "cut"))
                 if ttype != "cut":
@@ -1517,6 +1520,11 @@ def lint_edit_data(edit_obj: Any, *, source_label: str = "edit.json") -> dict[st
                                     "E_EDIT_SEAM",
                                     f"clips[{idx + 1}] ({next_clip.get('shot')}) 源片头把手仅 {next_src_in} 帧，不足以覆盖 {ttype} 转场前半段 {half} 帧",
                                 )
+
+        if isinstance(total_frames, int) and prev_end > total_frames - tail_frames:
+            add_err("E_EDIT_SEAM", f"最后一段到第 {prev_end} 帧，比歌长：歌到第 {total_frames - tail_frames} 帧完。片尾的黑场不用镜头铺")
+        if isinstance(total_frames, int) and prev_end < total_frames - tail_frames:
+            add_err("E_EDIT_SEAM", f"第 {prev_end} 到 {total_frames - tail_frames - 1} 帧空着：最后一段没有铺到底")
 
         if len(designed_transitions) > 3:
             add_warn(
@@ -1540,7 +1548,28 @@ def lint_edit_data(edit_obj: Any, *, source_label: str = "edit.json") -> dict[st
             if stage == "graphics" and domain != "display":
                 add_warn("W_LAYER_DOMAIN", f"layers[{idx}] graphics 阶段图层建议使用 domain='display'")
 
+    files = [("歌", song, "file")]
+    for group, rows, key in (("clips", clips, "source"), ("layers", layers, "file")):
+        files += [(f"{group}[{n}]", row, key) for n, row in enumerate(rows if isinstance(rows, list) else ())]
+    for name, row, key in files:
+        if not isinstance(row, Mapping) or not isinstance(row.get(key), str):
+            continue
+        try:
+            path = shots.locate(row[key], project_dir)
+            if path.is_file() and state_db.sha256_file(path) != row.get("sha256"):
+                add_err("E_EDIT_FILE", f"{name}：{row[key]} 和写的指纹对不上，文件换过。确认是要用的那一份，再把新指纹写进去")
+        except (OSError, ValueError) as exc:
+            add_err("E_EDIT_FILE", f"{name}：{exc}")
+
     return {"ok": len(errors) == 0, "errors": errors, "warnings": warnings}
+
+
+def film_folder(edit_path: Path, project: Path | None) -> Path:
+    """The film an edit list belongs to: the one that is named, or the one whose ledger lies above it."""
+    home = project or next((p for p in edit_path.resolve().parents if (p / "state.db").is_file()), None)
+    if home is None:
+        raise ValueError("看不出这份剪辑表是哪部片子的，加上 --project 项目名")
+    return home
 
 
 def check_license_tier(
@@ -1694,7 +1723,7 @@ def _resolve_project_dir(project_arg: str) -> Path:
     if not raw:
         raise ValueError("--project 不能为空")
     norm_raw = raw[4:] if raw.startswith("\\\\?\\") else raw
-    if re.match(r"^[cCeEfF]:", norm_raw):
+    if norm_raw[:2].upper() in site_policy.DRIVES:
         raise ValueError(f"硬规则 19 拦截：--project 禁止指向 受保护的盘 ({raw!r})")
     if any(seg == ".." for seg in re.split(r"[\\/]+", norm_raw)):
         raise ValueError(f"路径穿越拦截：--project 禁止包含 '..' ({raw!r})")
@@ -1735,6 +1764,14 @@ def check_project_gate_approval(
     ev = state_db.evaluate_approvals(project_dir)
     active_rows = ev.get("active", ())
     req_low = req.lower()
+
+    if req_low in ("出图", "出视频") and state_db.is_strict(project_dir):
+        import film
+        what = "still" if req_low == "出图" else "video"
+        state = film.Film(project_dir)
+        if any(state.usable(g.what, g.shot, g.card if g.origin == "repair" else None) for g in state.grants if g.what in (what, f"trial-{what}")):
+            return []
+        return [{"code": "E_PROCESS", "message": f"没有还能用的“{req}”额度：LMV.cmd show gpu {what} 镜号"}]
 
     # Strict disjoint gate buckets per Hard Rule 3 & Section 15.6
     if req_low in ("出图", "生图", "still_gen", "portrait"):
@@ -2131,25 +2168,14 @@ def check_gate_s5_template_schemas(root: Path = ROOT) -> tuple[list[dict[str, st
             errors.append({"code": "E_SCHEMA", "message": f"[Gate S5] handoff.schema.json 解析失败: {exc}"})
             h_schema = None
         if h_schema is not None:
-            h_sample = root / "projects" / "DEMO-R1" / "handoff" / "000001.json"
-            if h_sample.is_file():
+            for h_sample in sorted(root.glob("projects/*/handoff/*.json")):
+                name = h_sample.relative_to(root).as_posix()
                 try:
                     h_obj = json.loads(h_sample.read_text(encoding="utf-8-sig"))
-                    for serr in shots.validate_against_schema(h_obj, h_schema):
-                        errors.append(
-                            {
-                                "code": "E_SCHEMA",
-                                "message": f"[Gate S5] projects/DEMO-R1/handoff/000001.json 未通过 handoff.schema.json: {serr}",
-                            }
-                        )
+                    problems = [f"未通过 handoff.schema.json: {serr}" for serr in shots.validate_against_schema(h_obj, h_schema)]
                 except (OSError, json.JSONDecodeError) as exc:
-                    errors.append(
-                        {"code": "E_SCHEMA", "message": f"[Gate S5] 000001.json 解析失败: {exc}"}
-                    )
-            elif (root / "projects" / "DEMO-R1").is_dir():
-                errors.append(
-                    {"code": "E_SCHEMA", "message": f"[Gate S5] 缺少校验样本: {h_sample}"}
-                )
+                    problems = [f"读不出来: {exc}"]
+                errors.extend({"code": "E_SCHEMA", "message": f"[Gate S5] {name} {problem}"} for problem in problems)
 
     return errors, warnings
 
@@ -2216,7 +2242,7 @@ def run_check_sync(
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="lint.py",
-        description="LMV 7.0 送显卡前硬门禁检查器（帧数 17k+5、尺寸 32 倍数、Tela/sd-cli 互斥、参考图计数、提示词六段与禁词、许可档、摄影几何、历史失败教训）",
+        description="LMV 送显卡前硬门禁检查器（帧数 17k+5、尺寸 32 倍数、Tela/sd-cli 互斥、参考图计数、提示词六段与禁词、许可档、摄影几何、历史失败教训）",
     )
     ap.add_argument("--prompt", default="", help="待检查提示词文件路径")
     ap.add_argument("--refs", type=int, default=None, help="实际传入的图片参考数量（核对最高 <Picture K>）")
@@ -2293,8 +2319,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         effective_tier = "release" if ("release" in (cli_tier, db_tier)) else "internal"
 
         if args.require_gate:
-            proj_for_gate = resolved_project_dir if resolved_project_dir is not None else _resolve_project_dir("DEMO-R1")
-            errors.extend(check_project_gate_approval(proj_for_gate, args.require_gate))
+            if resolved_project_dir is None:
+                errors.append({"code": "E_PROJECT", "message": "没写是哪部片子，加上 --project 名字"})
+            else:
+                errors.extend(check_project_gate_approval(resolved_project_dir, args.require_gate))
             context_categories.append("流程")
 
         lyrics_loaded = _read_text_or_literal(args.lyrics) if args.lyrics else ""
@@ -2396,7 +2424,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.edit:
             ed_path = Path(args.edit)
             ed_obj = _read_json(ed_path)
-            ed_res = lint_edit_data(ed_obj, source_label=str(ed_path))
+            ed_res = lint_edit_data(ed_obj, film_folder(ed_path, resolved_project_dir), source_label=str(ed_path))
             errors.extend(ed_res["errors"])
             warnings.extend(ed_res["warnings"])
             context_categories.append("剪辑和思路")

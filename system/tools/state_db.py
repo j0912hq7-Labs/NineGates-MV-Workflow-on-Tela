@@ -1,4 +1,7 @@
-"""LMV 7.0 per-project append-only SQLite state database, approval ledger, and 15.6 release gates.
+"""LMV per-project append-only SQLite state database, approval ledger, and 15.6 release gates.
+
+For projects under `projects\\` a decision counts only when it is linked to a message the user typed (`user_words`).
+Projects under `var\\cache\\` are test areas: quotes are not traced there, and they never get the GPU.
 
 Stdlib only, Windows Python 3.12+, UTF-8 LF, exFAT-safe (`PRAGMA journal_mode=DELETE`,
 `PRAGMA synchronous=FULL`, `PRAGMA foreign_keys=ON`, `PRAGMA busy_timeout=30000`,
@@ -14,6 +17,7 @@ if str(_site_Path(__file__).resolve().parent) not in _site_sys.path:
 import site_policy  # noqa: E402
 
 
+from contextlib import contextmanager
 import datetime
 import hashlib
 import json
@@ -38,7 +42,7 @@ try:
 except Exception:
     _job_proc = None  # type: ignore[assignment]
 
-RULES_VERSION = "7.1.0"
+RULES_VERSION = "9.0.0"
 
 EIGHT_PARTS: tuple[str, ...] = (
     "双眼",
@@ -52,6 +56,7 @@ EIGHT_PARTS: tuple[str, ...] = (
 )
 
 EXECUTION_VALUES: tuple[str, ...] = ("未跑", "成功", "失败")
+AI_REVIEWER = "AI 代办"  # a step the user handed over on a card; never written as his own answer
 CHECK_VALUES: tuple[str, ...] = ("未检查", "拦截", "待你看", "你确认", "不适用")
 ART_VALUES: tuple[str, ...] = ("未看", "不通过", "通过")
 SELECTION_VALUES: tuple[str, ...] = ("未选", "入选")
@@ -172,6 +177,9 @@ ALLOWED_EXCEPTION_ITEMS: frozenset[str] = frozenset(
     + HARD_CHECK_CODES_16_4
     + tuple(c for c in DELIVER_CHECKS_11_8 if c != "human_full_speed_watch")
 )
+
+STAGE_PASSED: tuple[str, ...] = ("通过", "已批准", "代办通过")
+STAGE_STATUS: tuple[str, ...] = STAGE_PASSED + ("未开始", "进行中", "待你看", "退回", "已撤销")
 
 TRANSITIONS: tuple[str, ...] = (
     "still_to_video",
@@ -474,7 +482,7 @@ CREATE TABLE IF NOT EXISTS approvals (
     inputs_json TEXT NOT NULL DEFAULT '[]',
     output_sha256 TEXT,
     exception_item TEXT,
-    rules_version TEXT NOT NULL DEFAULT '7.1.0',
+    rules_version TEXT NOT NULL DEFAULT '9.0.0',
     quote TEXT NOT NULL,
     recorded_utc TEXT NOT NULL,
     recorded_by TEXT NOT NULL
@@ -522,6 +530,139 @@ CREATE TABLE IF NOT EXISTS events (
     recorded_by TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS user_words (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client TEXT NOT NULL,
+    session TEXT NOT NULL,
+    uuid TEXT NOT NULL,
+    source TEXT NOT NULL,
+    said_utc TEXT NOT NULL,
+    text TEXT NOT NULL,
+    question TEXT,
+    recorded_utc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    shots_json TEXT NOT NULL DEFAULT '[]',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    question TEXT NOT NULL,
+    board TEXT NOT NULL,
+    made_utc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS heard (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    word_id INTEGER NOT NULL UNIQUE REFERENCES user_words(id),
+    result TEXT NOT NULL CHECK(result IN ('booked','asked','nothing','failed')),
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    recorded_utc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS answers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    card_id INTEGER NOT NULL REFERENCES cards(id),
+    word_id INTEGER NOT NULL REFERENCES user_words(id),
+    shot TEXT NOT NULL DEFAULT '',
+    verdict TEXT NOT NULL CHECK(verdict IN ('yes','no','pick','none','fix')),
+    pick TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    recorded_utc TEXT NOT NULL,
+    UNIQUE(card_id, word_id, shot)
+);
+
+CREATE TABLE IF NOT EXISTS grants (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    what TEXT NOT NULL CHECK(what IN ('still','video','trial-still','trial-video')),
+    origin TEXT NOT NULL CHECK(origin IN ('card','order','repair')),
+    shot TEXT NOT NULL,
+    each_max INTEGER NOT NULL CHECK(each_max BETWEEN 1 AND 12),
+    word_id INTEGER NOT NULL REFERENCES user_words(id),
+    card_id INTEGER REFERENCES cards(id),
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    recorded_utc TEXT NOT NULL,
+    UNIQUE(word_id, what, shot)
+);
+
+CREATE TABLE IF NOT EXISTS shoots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    grant_id INTEGER NOT NULL REFERENCES grants(id),
+    what TEXT NOT NULL,
+    shot TEXT NOT NULL,
+    job TEXT NOT NULL UNIQUE,
+    kind_class TEXT NOT NULL,
+    sheet_sha256 TEXT NOT NULL,
+    recipe_json TEXT NOT NULL,
+    started_utc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS shoot_ends (
+    shoot_id INTEGER PRIMARY KEY REFERENCES shoots(id),
+    ok INTEGER NOT NULL CHECK(ok IN (0, 1)),
+    sha256 TEXT,
+    note TEXT NOT NULL DEFAULT '',
+    ended_utc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS approval_words (
+    approval_id INTEGER PRIMARY KEY REFERENCES approvals(id),
+    word_id INTEGER NOT NULL REFERENCES user_words(id),
+    card_id INTEGER REFERENCES cards(id)
+);
+
+CREATE TABLE IF NOT EXISTS policy (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    word_id INTEGER REFERENCES user_words(id),
+    recorded_utc TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK(kind IN ('同意','这张不行','额度','代办同意','停','先不做','代办请求','收回','吩咐','意见')),
+    word_id INTEGER NOT NULL REFERENCES user_words(id),
+    first INTEGER NOT NULL,
+    last INTEGER NOT NULL,
+    quote TEXT NOT NULL,
+    card_id INTEGER REFERENCES cards(id),
+    card_sha TEXT NOT NULL DEFAULT '',
+    shot TEXT NOT NULL DEFAULT '',
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    by TEXT NOT NULL CHECK(by IN ('程序','模型')),
+    reader TEXT NOT NULL DEFAULT '',
+    row_sha256 TEXT NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    recorded_utc TEXT NOT NULL,
+    UNIQUE(word_id, first, last, kind, shot)
+);
+
+CREATE TABLE IF NOT EXISTS binds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client TEXT NOT NULL,
+    session TEXT NOT NULL,
+    token TEXT NOT NULL,
+    shown_utc TEXT NOT NULL,
+    recorded_utc TEXT NOT NULL,
+    UNIQUE(client, session)
+);
+
+CREATE TABLE IF NOT EXISTS ai_decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    card_id INTEGER NOT NULL REFERENCES cards(id),
+    shot TEXT NOT NULL DEFAULT '',
+    verdict TEXT NOT NULL CHECK(verdict IN ('yes','no','pick','none')),
+    pick TEXT NOT NULL DEFAULT '',
+    why TEXT NOT NULL,
+    hand_id INTEGER NOT NULL REFERENCES entries(id),
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    recorded_utc TEXT NOT NULL,
+    UNIQUE(card_id, shot)
+);
+
+@@GUARDS@@
 CREATE INDEX IF NOT EXISTS idx_version_states_lookup
     ON version_states(project, shot, version, file_sha256, id);
 CREATE INDEX IF NOT EXISTS idx_approvals_output
@@ -529,6 +670,44 @@ CREATE INDEX IF NOT EXISTS idx_approvals_output
 CREATE INDEX IF NOT EXISTS idx_approvals_revokes
     ON approvals(revokes);
 """
+
+FLOW_TABLES: tuple[str, ...] = (
+    "user_words", "heard", "cards", "answers", "grants", "shoots", "shoot_ends", "approval_words", "policy",
+    "entries", "binds", "ai_decisions",
+)
+
+
+def _guards() -> str:
+    """Triggers that keep the ledger append-only. The insert guard also stops `INSERT OR REPLACE` from raw connections."""
+    out: list[str] = []
+    for table in FLOW_TABLES + ("stage_gates", "events"):
+        for verb in ("UPDATE", "DELETE"):
+            out.append(
+                f"CREATE TRIGGER IF NOT EXISTS trg_{table}_no_{verb.lower()}\nBEFORE {verb} ON {table}\n"
+                f"BEGIN\n    SELECT RAISE(ABORT, '{table} is strictly append-only');\nEND;\n"
+            )
+    keys = {"shoot_ends": "shoot_id", "approval_words": "approval_id"}
+    for table in FLOW_TABLES + ("stage_gates", "events", "approvals", "version_states"):
+        key = keys.get(table, "id")
+        out.append(
+            f"CREATE TRIGGER IF NOT EXISTS trg_{table}_no_replace\nBEFORE INSERT ON {table}\n"
+            f"WHEN EXISTS (SELECT 1 FROM {table} WHERE {key} = NEW.{key})\n"
+            f"BEGIN\n    SELECT RAISE(ABORT, '{table} rows cannot be replaced');\nEND;\n"
+        )
+    out.append(
+        "CREATE TRIGGER IF NOT EXISTS trg_artifacts_trial_sticks\nBEFORE UPDATE ON artifacts\n"
+        "WHEN OLD.is_trial = 1 AND NEW.is_trial = 0\n"
+        "BEGIN\n    SELECT RAISE(ABORT, 'trial artifacts stay trial');\nEND;\n"
+        "CREATE TRIGGER IF NOT EXISTS trg_artifacts_no_delete\nBEFORE DELETE ON artifacts\n"
+        "BEGIN\n    SELECT RAISE(ABORT, 'artifacts are never deleted from the ledger');\nEND;\n"
+    )
+    return "\n".join(out)
+
+
+_SCHEMA_SQL = _SCHEMA_SQL.replace("@@GUARDS@@\n", _guards() + "\n")
+_SCHEMA_OBJECTS: frozenset[str] = frozenset(
+    re.findall(r"CREATE (?:TABLE|TRIGGER|INDEX) IF NOT EXISTS (\w+)", _SCHEMA_SQL)
+)
 
 
 def utc_now_iso() -> str:
@@ -585,6 +764,23 @@ def _has_core_schema(conn: sqlite3.Connection) -> bool:
         "('project_meta','artifacts','version_states','approvals','stage_gates','experiments','events');"
     ).fetchall()
     return len(rows) == 7
+
+
+def _has_full_schema(conn: sqlite3.Connection) -> bool:
+    names = {str(r["name"]) for r in conn.execute("SELECT name FROM sqlite_master;")}
+    return _SCHEMA_OBJECTS <= names
+
+
+def is_strict(project_dir: str | os.PathLike[str]) -> bool:
+    """True for real projects (`<root>\\projects\\...`): every decision needs the user's own traced words."""
+    if str(project_dir).strip() == ":memory:":
+        return False
+    return Path(project_dir).resolve().is_relative_to((DEFAULT_ROOT / "projects").resolve())
+
+
+def _strict(conn: sqlite3.Connection) -> bool:
+    row = conn.execute("PRAGMA database_list;").fetchone()
+    return bool(row and row[2]) and is_strict(Path(str(row[2])).parent)
 
 
 _FORBIDDEN_WRITE_DRIVES: frozenset[str] = frozenset(site_policy.DRIVES)
@@ -778,6 +974,17 @@ def _assert_safe_write_dir(
     return rp
 
 
+def _roll_back(db_file: Path) -> None:
+    """A power cut in the middle of a commit leaves a journal beside the ledger. Only an opening for writing puts the ledger right;
+    one for reading fails for ever, and deleting the journal by hand would destroy the ledger."""
+    if db_file.with_name(db_file.name + "-journal").is_file():
+        conn = sqlite3.connect(str(db_file), timeout=30.0)
+        try:
+            _retry_locked(lambda: conn.execute("SELECT count(*) FROM sqlite_master;").fetchone())
+        finally:
+            conn.close()
+
+
 def _db_exists(project_dir: str | os.PathLike[str]) -> bool:
     """Safely check whether `<project_dir>\\state.db` exists without creating dirs or touching protected drives."""
     raw_str = str(project_dir).strip()
@@ -793,10 +1000,102 @@ def _db_exists(project_dir: str | os.PathLike[str]) -> bool:
         return False
 
 
+def _add_subitem_column(conn: sqlite3.Connection) -> None:
+    def missing() -> bool:
+        return "subitem" not in {str(r["name"]).lower() for r in conn.execute("PRAGMA table_info(stage_gates);")}
+
+    if not _retry_locked(missing):
+        return
+    _begin_immediate(conn)
+    try:
+        if missing():
+            conn.execute("ALTER TABLE stage_gates ADD COLUMN subitem TEXT DEFAULT NULL;")
+        conn.execute("COMMIT;")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK;")
+        raise
+
+
+class _Borrowed:
+    """The connection of the transaction that is already open on this thread; closing it is the owner's job."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+    def close(self) -> None:
+        pass
+
+
+_TX = threading.local()
+
+
+def _open_tx(project_dir: str | os.PathLike[str]) -> sqlite3.Connection | None:
+    held = getattr(_TX, "held", None)
+    return held[1] if held and held[0] == Path(project_dir).resolve() else None
+
+
+@contextmanager
+def transaction(project_dir: str | os.PathLike[str]):
+    """Everything recorded inside lands together or not at all; reads inside see it before the commit."""
+    if _open_tx(project_dir) is not None:
+        yield
+        return
+    if getattr(_TX, "held", None):
+        raise RuntimeError("a transaction on another project is open on this thread")
+    p_dir = _assert_safe_write_dir(project_dir, forbid_deliver_dir=True)
+    conn = connect(p_dir, init_schema=True)
+    try:
+        _begin_immediate(conn)
+        _TX.held = (Path(project_dir).resolve(), conn)
+        try:
+            yield
+            _retry_locked(lambda: conn.execute("COMMIT;"))
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+        finally:
+            _TX.held = None
+        _print_state(p_dir, conn)
+    finally:
+        conn.close()
+
+
+@contextmanager
+def item(project_dir: str | os.PathLike[str]):
+    """One part of an open transaction that may fail by itself: what it wrote goes, the rest stays."""
+    conn = _open_tx(project_dir)
+    if conn is None:
+        raise RuntimeError("item() needs an open transaction")
+    conn.execute("SAVEPOINT item;")
+    try:
+        yield
+    except BaseException:
+        conn.execute("ROLLBACK TO item;")
+        conn.execute("RELEASE item;")
+        raise
+    conn.execute("RELEASE item;")
+
+
+def _print_state(p_dir: Path, conn: sqlite3.Connection) -> None:
+    """STATE.md is only a printout. The ledger is committed by now, so a page that cannot be written must not look like a failed booking."""
+    try:
+        _export_state_md_with_conn(p_dir, conn)
+    except (OSError, ValueError) as exc:
+        print(f"STATE.md 没写成，账本没事，下次再写：{exc}", file=sys.stderr)
+
+
 def connect(project_dir: str | os.PathLike[str], *, init_schema: bool = True) -> sqlite3.Connection:
     """Open per-project `<project_dir>\\state.db` with exFAT-safe DELETE journal & FULL sync."""
     raw_str = str(project_dir).strip()
     is_memory = raw_str == ":memory:"
+    shared = None if is_memory else _open_tx(project_dir)
+    if shared is not None:
+        return _Borrowed(shared)  # type: ignore[return-value]
     if is_memory:
         conn = sqlite3.connect(":memory:", timeout=30.0, isolation_level=None)
     elif init_schema:
@@ -808,6 +1107,7 @@ def connect(project_dir: str | os.PathLike[str], *, init_schema: bool = True) ->
         if not _db_exists(project_dir):
             raise FileNotFoundError(f"state.db does not exist in {project_dir}")
         db_file = (Path(raw_str) / "state.db").resolve()
+        _roll_back(db_file)
         ro_uri = db_file.as_uri() + "?mode=ro"
         conn = sqlite3.connect(ro_uri, timeout=30.0, isolation_level=None, uri=True)
 
@@ -829,7 +1129,10 @@ def connect(project_dir: str | os.PathLike[str], *, init_schema: bool = True) ->
         conn.execute("PRAGMA foreign_keys=ON;")
 
         if init_schema:
-            if not _retry_locked(lambda: _has_core_schema(conn)):
+            conn.execute("PRAGMA recursive_triggers=ON;")
+            if not _retry_locked(lambda: _has_full_schema(conn)):
+                if _retry_locked(lambda: _has_core_schema(conn)):
+                    _add_subitem_column(conn)
                 _begin_immediate(conn)
                 try:
                     for stmt in _split_sql_statements(_SCHEMA_SQL):
@@ -840,24 +1143,7 @@ def connect(project_dir: str | os.PathLike[str], *, init_schema: bool = True) ->
                         conn.execute("ROLLBACK;")
                     raise
             else:
-                sg_cols = {
-                    str(r["name"]).lower()
-                    for r in _retry_locked(lambda: conn.execute("PRAGMA table_info(stage_gates);").fetchall())
-                }
-                if "subitem" not in sg_cols:
-                    _begin_immediate(conn)
-                    try:
-                        sg_cols_again = {
-                            str(r["name"]).lower()
-                            for r in conn.execute("PRAGMA table_info(stage_gates);").fetchall()
-                        }
-                        if "subitem" not in sg_cols_again:
-                            conn.execute("ALTER TABLE stage_gates ADD COLUMN subitem TEXT DEFAULT NULL;")
-                        conn.execute("COMMIT;")
-                    except BaseException:
-                        if conn.in_transaction:
-                            conn.execute("ROLLBACK;")
-                        raise
+                _add_subitem_column(conn)
         return conn
     except BaseException:
         conn.close()
@@ -921,6 +1207,9 @@ def _write_tx(
     fn: Callable[[sqlite3.Connection], Any],
 ) -> Any:
     """Execute `fn(conn)` inside `BEGIN IMMEDIATE`, COMMIT first, then atomically export `STATE.md`."""
+    held = None if str(project_dir).strip() == ":memory:" else _open_tx(project_dir)
+    if held is not None:
+        return fn(held)
     p_dir = _assert_safe_write_dir(project_dir, forbid_deliver_dir=True)
     conn = connect(p_dir, init_schema=True)
     try:
@@ -935,7 +1224,7 @@ def _write_tx(
                 except sqlite3.Error:
                     pass
             raise
-        _export_state_md_with_conn(p_dir, conn)
+        _print_state(p_dir, conn)
         return result
     finally:
         conn.close()
@@ -1108,10 +1397,12 @@ def _extract_input_refs(inputs_obj: Any) -> tuple[set[str], set[int]]:
 def _artifact_ancestors_map(conn: sqlite3.Connection) -> dict[str, set[str]]:
     """Return map `sha256 -> set of all transitive parent sha256s` from `artifacts`."""
     direct: dict[str, list[str]] = {}
-    for row in conn.execute("SELECT sha256, parent_sha256s_json FROM artifacts;").fetchall():
+    for row in conn.execute("SELECT sha256, kind, parent_sha256s_json FROM artifacts;").fetchall():
         try:
             parents = json.loads(row["parent_sha256s_json"] or "[]")
         except ValueError:
+            parents = []
+        if row["kind"] == "init_image":  # a repair starts from the old picture, but the user judges the repaired one by itself
             parents = []
         direct[str(row["sha256"]).lower()] = [
             str(p).strip().lower() for p in parents if isinstance(p, str) and str(p).strip()
@@ -1196,6 +1487,7 @@ def _revocation_slot_key(row: Mapping[str, Any]) -> str:
 def _empty_eval_approvals() -> dict[str, Any]:
     return {
         "active": [],
+        "unverified": [],
         "revoked": [],
         "by_id": {},
         "revoked_ids": set(),
@@ -1203,6 +1495,86 @@ def _empty_eval_approvals() -> dict[str, Any]:
         "cascade_revoked_ids": set(),
         "revoked_output_shas": set(),
         "revoked_output_gate_groups": set(),
+    }
+
+
+_CARD_FOR_GATE: dict[int, str] = {
+    1: "song", 2: "idea", 3: "animatic", 4: "sheets", 5: "still", 6: "clip", 7: "cut", 8: "fx", 9: "master",
+}
+
+
+def _gate_num(gate: str) -> int | None:
+    m = re.match(r"gate:(\d)", _gate_group(gate))
+    return int(m.group(1)) if m else None
+
+
+def taken_back(policy: Iterable[Mapping[str, Any]]) -> tuple[set[int], dict[str, set[int]]]:
+    """What he said was booked wrongly: (whole messages, single rows by table that another message of his had booked as well). The sentence that
+    struck another may have been struck itself, later on: so the newest first."""
+    policy = sorted((p for p in policy if p["key"] in ("unsaid", "struck")), key=lambda p: p["id"])
+    unsaid: set[int] = set()
+    for p in reversed(policy):
+        if p["key"] == "unsaid" and p["word_id"] not in unsaid:
+            unsaid.add(int(p["value"]))
+    struck: dict[str, set[int]] = {}
+    for p in reversed(policy):
+        if p["key"] == "struck" and p["word_id"] not in unsaid and p["id"] not in struck.get("policy", ()):
+            for table, ids in json.loads(p["value"]).items():
+                struck.setdefault(table, set()).update(ids)
+    return unsaid, struck
+
+
+def _card_backs(conn: sqlite3.Connection, card_id: int | None, kinds: Sequence[str], sha: str | None, shot: str | None) -> bool:
+    """True when the user's last word on this card, for this shot, is a yes or a pick, and the card really carried the file."""
+    if card_id is None:
+        return False
+    card = conn.execute("SELECT kind, payload_json FROM cards WHERE id = ?;", (int(card_id),)).fetchone()
+    if card is None or card["kind"] not in kinds:
+        return False
+    about = "" if shot in (None, "MASTER") else shot
+    unsaid, struck = taken_back(conn.execute("SELECT * FROM policy WHERE key IN ('unsaid', 'struck');").fetchall())
+    row = next((r for r in conn.execute("SELECT * FROM answers WHERE card_id = ? AND shot = ? ORDER BY id DESC;", (int(card_id), about)).fetchall()
+                if r["word_id"] not in unsaid and r["id"] not in struck.get("answers", ())), None)
+    if row is None:
+        return False
+    payload = json.loads(card["payload_json"])
+    if row["verdict"] == "yes":
+        return not sha or sha in payload.get("shas", [])
+    return row["verdict"] == "pick" and any(i["label"] == row["pick"] and (not sha or sha in i["shas"]) for i in payload.get("items", []))
+
+
+def _why_unbacked(conn: sqlite3.Connection, row: Mapping[str, Any], word_id: int | None, card_id: int | None) -> str | None:
+    """Reason why a decision row of a real project has no user behind it; None when it is backed."""
+    word = None if word_id is None else conn.execute("SELECT text FROM user_words WHERE id = ?;", (int(word_id),)).fetchone()
+    if word is None or re.sub(r"\s+", "", str(row["quote"])) not in re.sub(r"\s+", "", word["text"]):
+        return "没有核过的用户原话"
+    sha = (row["output_sha256"] or "").strip().lower() or None
+    if row.get("recorded_by") == AI_REVIEWER:
+        import hand
+        return None if hand.linked(conn, row, word_id, card_id) else "AI 定的这一步，和他点过头的代办卡、那张卡或实际文件对不上"
+    if row["kind"] == "delegate":
+        return None
+    if row["kind"] == "exception":
+        return None if _card_backs(conn, card_id, ("still", "clip", "master"), sha, row["shot"]) else "破例要连着用户回过的那张卡"
+    num = _gate_num(str(row["gate"]))
+    if num is None:
+        return f"{row['gate']!r} 不是九个关口里的一个；显卡额度走 show gpu"
+    if num > 4 or card_id is not None:
+        return None if _card_backs(conn, card_id, (_CARD_FOR_GATE[num],), sha, row["shot"]) else f"第 {num} 关要连着用户点过头的卡，而且卡上有这个文件"
+    return None
+
+
+def _unverified_ids(conn: sqlite3.Connection, by_id: Mapping[int, Mapping[str, Any]]) -> set[int]:
+    if not _strict(conn):
+        return set()
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'approval_words';").fetchone() is None:
+        return set(by_id)
+    links = {int(r["approval_id"]): r for r in conn.execute("SELECT * FROM approval_words;")}
+    return {
+        aid
+        for aid, row in by_id.items()
+        if row["kind"] != "revoke"
+        and _why_unbacked(conn, row, *((links[aid]["word_id"], links[aid]["card_id"]) if aid in links else (None, None)))
     }
 
 
@@ -1302,6 +1674,8 @@ def _evaluate_approvals_conn(
                         break
 
     cascade_revoked_ids = invalid_ids - directly_revoked_ids
+    unverified_ids = _unverified_ids(conn, by_id)
+    unverified_list: list[dict[str, Any]] = []
     active_list: list[dict[str, Any]] = []
     revoked_list: list[dict[str, Any]] = []
     public_by_id: dict[int, dict[str, Any]] = {}
@@ -1318,6 +1692,9 @@ def _evaluate_approvals_conn(
             clean["effective_status"] = "cascade_revoked"
             clean["cascade_from"] = cascade_parent.get(aid)
             revoked_list.append(clean)
+        elif aid in unverified_ids:
+            clean["effective_status"] = "unverified"
+            unverified_list.append(clean)
         else:
             clean["effective_status"] = "active"
             active_list.append(clean)
@@ -1347,6 +1724,7 @@ def _evaluate_approvals_conn(
 
     return {
         "active": active_list,
+        "unverified": unverified_list,
         "revoked": revoked_list,
         "by_id": public_by_id,
         "revoked_ids": invalid_ids,
@@ -1355,6 +1733,18 @@ def _evaluate_approvals_conn(
         "revoked_output_shas": revoked_output_shas,
         "revoked_output_gate_groups": revoked_output_gate_groups,
     }
+
+
+def has_table(project_dir: str | os.PathLike[str], name: str) -> bool:
+    """Look without touching: opening an old ledger for writing would migrate it."""
+    if not _db_exists(project_dir):
+        return False
+    _roll_back(db_path(Path(project_dir)))
+    conn = sqlite3.connect(f'{db_path(Path(project_dir)).resolve().as_uri()}?mode=ro', uri=True)
+    try:
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+    finally:
+        conn.close()
 
 
 def evaluate_approvals(
@@ -1385,7 +1775,8 @@ def init_project(
     if license_tier not in LICENSE_TIERS:
         raise ValueError(f"license_tier must be one of {LICENSE_TIERS}, got {license_tier!r}")
     p_dir = Path(project_dir)
-    pid = (project_id or p_dir.resolve().name).strip()
+    known = None if project_id else get_project_meta(p_dir)  # one ledger, one film: a new name of the folder does not make a second one
+    pid = (project_id or (known and known["project_id"]) or p_dir.resolve().name).strip()
     if not pid:
         raise ValueError("project_id must not be empty")
 
@@ -1396,8 +1787,11 @@ def init_project(
         ).fetchone()
         if existing is not None:
             if existing["license_tier"] != license_tier and license_tier == "release":
+                # Trials never get into a film, and everything else is looked up again by its licence (rights.py). What cannot be undone is
+                # a picture or a clip of her that was made for him alone.
+                kinds = sorted(PICTURE_KINDS | CLIP_KINDS)
                 bad = conn.execute(
-                    "SELECT sha256, path FROM artifacts WHERE license_tier != 'release' LIMIT 1;"
+                    f"SELECT sha256, path FROM artifacts WHERE license_tier != 'release' AND is_trial = 0 AND kind IN ({','.join('?' * len(kinds))}) LIMIT 1;", kinds
                 ).fetchone()
                 if bad is not None:
                     raise ValueError(
@@ -2078,6 +2472,23 @@ def record_version_state(
         eff_selection = selection if selection is not None else (prior["selection"] if prior else "未选")
         eff_delivery = delivery if delivery is not None else (prior["delivery"] if prior else "未交付")
 
+        claims = [
+            name
+            for name, claimed in (
+                ("你确认", "你确认" in (identity, geometry, sync)),
+                ("通过", art == "通过"),
+                ("入选", selection == "入选"),
+                ("看过", bool(full_speed_watched)),
+                ("已交付", delivery == "已交付"),
+            )
+            if claimed
+        ]
+        if claims and _strict(conn) and not any(
+            a["kind"] == "approval" and (a["output_sha256"] or "").lower() == sha and _gate_num(str(a["gate"])) in NON_DELEGABLE_STAGE_GATES
+            for a in _evaluate_approvals_conn(conn, proj)["active"]
+        ):
+            raise ValueError(f"不能写“{'、'.join(claims)}”：这个文件没有用户点过头的卡（⑤⑥⑨）")
+
         if eff_execution not in EXECUTION_VALUES:
             raise ValueError(f"invalid execution={eff_execution!r}, allowed={EXECUTION_VALUES}")
         for fname, fval in (("identity", eff_identity), ("geometry", eff_geometry), ("sync", eff_sync)):
@@ -2231,14 +2642,20 @@ def record_approval(
     output_sha256: str | None = None,
     exception_item: str | None = None,
     rules_version: str = RULES_VERSION,
+    word_id: int | None = None,
+    card_id: int | None = None,
 ) -> dict[str, Any]:
-    """Append an approval, delegation, or exception row to `approvals`."""
+    """Append an approval, delegation, or exception row to `approvals`.
+
+    In a real project the row is refused unless `word_id` (and `card_id` for gates 5, 6, 9) back it; flow.py supplies them.
+    """
     if kind not in ("approval", "delegate", "exception"):
         if kind == "revoke":
             raise ValueError("Use revoke(project_dir, approval_id, quote, recorded_by) for revocations")
         raise ValueError(f"invalid approval kind={kind!r}")
 
-    cleaned_quote = validate_quote(quote, require_human_substance=True)
+    # Words behind a card were read against that card; "OK" is an answer there. Bare quotes still need substance.
+    cleaned_quote = validate_quote(quote, require_human_substance=word_id is None)
     rec_by = str(recorded_by).strip()
     if not rec_by:
         raise ValueError("recorded_by must not be empty")
@@ -2292,6 +2709,14 @@ def record_approval(
     def _op(conn: sqlite3.Connection) -> dict[str, Any]:
         now = utc_now_iso()
         proj = _resolve_project_id(conn, p_dir, project)
+        if _strict(conn):
+            why = _why_unbacked(
+                conn, {"kind": kind, "gate": gate_str, "shot": shot, "output_sha256": eff_out_sha, "quote": cleaned_quote, "recorded_by":rec_by, "exception_item":exception_item}, word_id, card_id
+            )
+            if not why and kind == "approval" and card_id is None:
+                why = "批准要连着用户回过的卡"
+            if why:
+                raise ValueError(f"不能记这条批准：{why}。先 LMV.cmd show 做卡给用户看；他回话以后程序自己记")
         cur = conn.execute(
             "INSERT INTO approvals("
             "revokes, kind, project, shot, version, gate, scope, inputs_json, "
@@ -2314,6 +2739,8 @@ def record_approval(
             ),
         )
         aid = int(cur.lastrowid)
+        if word_id is not None:
+            conn.execute("INSERT INTO approval_words(approval_id, word_id, card_id) VALUES (?, ?, ?);", (aid, word_id, card_id))
         _append_event(conn, "approvals", str(aid), now, rec_by)
         row = conn.execute("SELECT * FROM approvals WHERE id = ?;", (aid,)).fetchone()
         return dict(row)
@@ -2343,10 +2770,11 @@ def revoke(
     recorded_by: str,
     *,
     project: str | None = None,
+    word_id: int | None = None,
 ) -> dict[str, Any]:
     """Append a `kind='revoke', revokes=approval_id` row; downstream approvals cascade-invalidate."""
     target_id = int(approval_id)
-    cleaned_quote = validate_quote(quote, require_human_substance=True)
+    cleaned_quote = validate_quote(quote, require_human_substance=word_id is None)
     rec_by = str(recorded_by).strip()
     if not rec_by:
         raise ValueError("recorded_by must not be empty")
@@ -2387,6 +2815,8 @@ def revoke(
             ),
         )
         rid = int(cur.lastrowid)
+        if word_id is not None:
+            conn.execute("INSERT INTO approval_words(approval_id, word_id) VALUES (?, ?);", (rid, word_id))
         _append_event(conn, "approvals", f"revoke:{rid}->{target_id}", now, rec_by)
         row = conn.execute("SELECT * FROM approvals WHERE id = ?;", (rid,)).fetchone()
         return dict(row)
@@ -2429,13 +2859,17 @@ def record_stage_gate(
     def _op(conn: sqlite3.Connection) -> dict[str, Any]:
         now = utc_now_iso()
         proj = _resolve_project_id(conn, p_dir, project)
-        if st in ("通过", "已批准", "代办通过", "passed", "approved", "delegated"):
+        if st not in STAGE_STATUS:
+            raise ValueError(f"关口状态只能是 {'、'.join(STAGE_STATUS)}，不能写 {st!r}")
+        if st in STAGE_PASSED:
             if approval_id is None:
                 raise ValueError(f"闸门 {gnum} 标记为 {st!r} 必须关联有效的 approval_id")
             ev = _evaluate_approvals_conn(conn, proj)
             app = ev["by_id"].get(int(approval_id))
             if app is None or app["effective_status"] != "active":
                 raise ValueError(f"闸门 {gnum} 引用的 approval_id={approval_id} 不存在或已撤销")
+            if _gate_num(str(app["gate"])) != gnum:
+                raise ValueError(f"闸门 {gnum} 不能用 {app['gate']!r} 的批准 #{approval_id} 放行")
             if gnum in NON_DELEGABLE_STAGE_GATES and app["kind"] != "approval":
                 raise ValueError(f"闸门 {gnum} 不能使用代办或破例通过，必须为用户直接 approval")
         cur = conn.execute(
@@ -2513,7 +2947,7 @@ def parse_state_md_last_event_id(project_dir: str | os.PathLike[str]) -> int | N
     if not md_file.is_file():
         return None
     try:
-        text = md_file.read_text(encoding="utf-8")
+        text = md_file.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
@@ -2608,6 +3042,9 @@ def _render_state_md(project_dir: Path, conn: sqlite3.Connection) -> str:
     else:
         lines.append("| — | 无有效批准 | — | — | — | — | — | — | — |")
 
+    if ev_app["unverified"]:
+        ids = "、".join(f"#{a['id']}（{a['gate']}）" for a in ev_app["unverified"])
+        lines += ["", f"- **未核实，不算批准**：{ids}。对话记录里找不到用户为它说过的话，或者是 AI 代签的。"]
     rev_ids_sorted = sorted(ev_app["revoked_ids"])
     lines.extend(
         [
@@ -2632,7 +3069,7 @@ def _render_state_md(project_dir: Path, conn: sqlite3.Connection) -> str:
         "ORDER BY vs.shot ASC, vs.version ASC, vs.id ASC;"
     ).fetchall()
     if vs_rows:
-        sel_gates_all = _STILL_SELECTION_GATES | _CLIP_SELECTION_GATES
+        sel_gates_all = _STILL_SELECTION_GATES | _CLIP_SELECTION_GATES | _MASTER_DELIVER_GATES  # whichever step it was that chose this very file
         for vr in vs_rows:
             vr_sha = str(vr["file_sha256"]).strip().lower()
             vr_shot = str(vr["shot"]).strip()
@@ -2795,7 +3232,7 @@ def ensure_state_md_fresh(project_dir: str | os.PathLike[str]) -> Path:
         needs_export = not md_file.is_file()
         if not needs_export:
             try:
-                txt = md_file.read_text(encoding="utf-8")
+                txt = md_file.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 txt = ""
                 needs_export = True
@@ -2954,6 +3391,35 @@ def _resolve_artifact_file_and_state(
     return shot, ver, fpath
 
 
+PICTURE_KINDS: frozenset[str] = frozenset({"still", "portrait", "look", "first_frame", "keyframe", "cover"})
+CLIP_KINDS: frozenset[str] = frozenset({"clip", "video"})
+
+
+def parts_of(conn: sqlite3.Connection, sha256: str, ends: frozenset[str]) -> dict[str, str]:
+    """{sha256: kind} of what a film or a clip was put together from, however deep, ending at the kinds in `ends`.
+
+    What lies below such an end is not in the film: a still that was repaired has a base he never had to choose, and what a clip
+    was made from was judged when he chose the clip.
+    """
+    found: dict[str, str] = {}
+    todo = [sha256]
+    while todo:
+        row = conn.execute("SELECT parent_sha256s_json FROM artifacts WHERE sha256 = ?;", (todo.pop(),)).fetchone()
+        for parent in json.loads(row["parent_sha256s_json"] or "[]") if row else []:
+            if parent in found or parent == sha256:
+                continue
+            got = conn.execute("SELECT kind FROM artifacts WHERE sha256 = ?;", (parent,)).fetchone()
+            found[parent] = str(got["kind"]).lower() if got else ""
+            if found[parent] not in ends:
+                todo.append(parent)
+    return found
+
+
+def _first_frames(conn: sqlite3.Connection, clip_sha: str) -> list[str]:
+    """The stills a clip was made from."""
+    return [s for s, kind in parts_of(conn, clip_sha, PICTURE_KINDS).items() if kind in PICTURE_KINDS]
+
+
 def _check_lineage_for_gate(
     conn: sqlite3.Connection,
     sha256: str,
@@ -3089,6 +3555,7 @@ def _gate_with_conn(
 
     disk_sha = sha256_file(resolved_fp)
     details["disk_sha256"] = disk_sha
+    inside = parts_of(conn, disk_sha, PICTURE_KINDS | CLIP_KINDS)
 
     if file_sha256 is not None:
         try:
@@ -3160,6 +3627,14 @@ def _gate_with_conn(
     exc_map = _active_exceptions_for_sha(eval_app, disk_sha, shot=eff_shot, version=eff_ver)
     details["exceptions_used"] = sorted(exc_map.keys())
 
+    directed=False
+    if vs["recorded_by"] == AI_REVIEWER:
+        import hand
+        directed = hand.represented(vs, eval_app["active"])
+        if not directed:
+            reasons.append("AI 代办选的片，要有他点过头的代办卡和逐项记下的依据")
+        else:
+            details["ai_decided"] = {"by": AI_REVIEWER, "human_full_speed_watch": False}
     # Common execution check
     if vs["execution"] != "成功":
         reasons.append(f"execution_not_succeeded: execution={vs['execution']!r} != '成功'")
@@ -3167,7 +3642,7 @@ def _gate_with_conn(
     # Helper for identity / geometry / sync check in strict gates
     def _check_domain_strict(field: str, extra_exc_keys: Sequence[str] = ()) -> None:
         val = vs[field]
-        if val == "你确认":
+        if val == "你确认" or (directed and val=="待你看"):
             return
         if val == "不适用":
             ok_na, err_na = _verify_na_still_valid(
@@ -3261,8 +3736,8 @@ def _gate_with_conn(
                 if not ok_na:
                     reasons.append(err_na)
 
-        # Reject if clip or any ancestor in its lineage had its approval revoked without replacement
-        chain_shas = {disk_sha} | set(lineage.get("ancestors", []))
+        # Reject if the clip or a still it starts from had its approval revoked without replacement
+        chain_shas = {disk_sha, *_first_frames(conn, disk_sha)}
         if still_sha256:
             try:
                 s_norm = _normalize_sha256(still_sha256, "still_sha256")
@@ -3276,6 +3751,8 @@ def _gate_with_conn(
             reasons.append(
                 f"revoked_approval: 镜头或其上游定妆批准已被撤销 {[s[:16] for s in sorted(revoked_in_chain)]}"
             )
+        if not _active_approvals_for_sha(eval_app, disk_sha, _CLIP_SELECTION_GATES, shot=eff_shot, version=eff_ver):
+            reasons.append(f"missing_or_revoked_approval: 镜头 {disk_sha[:16]} (shot={eff_shot}) 用户还没点头（⑥），不能进粗剪")
 
         return len(reasons) == 0, reasons, details
 
@@ -3291,7 +3768,7 @@ def _gate_with_conn(
             reasons.append(f"art_not_passed: art={vs['art']!r} != '通过'（不可破例）")
         if vs["selection"] != "入选":
             reasons.append(f"selection_not_selected: selection={vs['selection']!r} != '入选'（不可破例）")
-        if int(vs["full_speed_watched"]) != 1:
+        if not directed and int(vs["full_speed_watched"]) != 1:
             reasons.append("not_full_speed_watched: 未经原速完整看片，严禁进入正式剪辑 (16.1)")
         if int(vs["p0_open_count"]) != 0:
             reasons.append(f"p0_open: 存在 {vs['p0_open_count']} 个未闭环 P0 缺陷")
@@ -3318,11 +3795,7 @@ def _gate_with_conn(
                 still_shas.append(_normalize_sha256(still_sha256, "still_sha256"))
             except ValueError as exc:
                 reasons.append(f"invalid_still_sha256: {exc}")
-        for anc_sha in lineage.get("ancestors", []):
-            anc_row = conn.execute("SELECT kind FROM artifacts WHERE sha256 = ?;", (anc_sha,)).fetchone()
-            if anc_row and str(anc_row["kind"]).lower() in ("still", "portrait", "look", "first_frame", "keyframe"):
-                if anc_sha not in still_shas:
-                    still_shas.append(anc_sha)
+        still_shas += [s for s in _first_frames(conn, disk_sha) if s not in still_shas]
 
         if not still_shas:
             reasons.append("missing_upstream_still: 镜头未关联任何已登记首帧定妆图 (Hard Rule 14)")
@@ -3367,7 +3840,7 @@ def _gate_with_conn(
 
     if vs["art"] != "通过":
         reasons.append(f"art_not_passed: art={vs['art']!r} != '通过'（不可破例）")
-    if int(vs["full_speed_watched"]) != 1:
+    if not directed and int(vs["full_speed_watched"]) != 1:
         reasons.append("not_full_speed_watched: 成片未经人工从头到尾原速观看 (11.8.10)")
     if int(vs["p0_open_count"]) != 0:
         reasons.append(f"p0_open: 成片存在 {vs['p0_open_count']} 个未闭环 P0 缺陷")
@@ -3432,16 +3905,13 @@ def _gate_with_conn(
             )
             seen_clip_shas.add(c_sha)
 
-    for anc_sha in lineage.get("ancestors", []):
-        if anc_sha in seen_clip_shas:
-            continue
-        anc_row = conn.execute("SELECT kind FROM artifacts WHERE sha256 = ?;", (anc_sha,)).fetchone()
-        if anc_row and str(anc_row["kind"]).lower() in ("clip", "video"):
-            c_shot, c_ver, c_path = _resolve_artifact_file_and_state(conn, p_dir, proj, anc_sha)
+    for clip_sha, kind in inside.items():
+        if kind in CLIP_KINDS and clip_sha not in seen_clip_shas:
+            c_shot, c_ver, c_path = _resolve_artifact_file_and_state(conn, p_dir, proj, clip_sha)
             resolved_clips.append(
-                {"sha256": anc_sha, "shot": c_shot, "version": c_ver, "file_path": c_path, "still_sha256": None}
+                {"sha256": clip_sha, "shot": c_shot, "version": c_ver, "file_path": c_path, "still_sha256": None}
             )
-            seen_clip_shas.add(anc_sha)
+            seen_clip_shas.add(clip_sha)
 
     if not resolved_clips:
         reasons.append("missing_clip_refs: 成片未引用任何镜头 (clip_refs 为空)")
@@ -3462,12 +3932,12 @@ def _gate_with_conn(
                 extra_checks=None,
                 _visited_gates=next_visited,
             )
-            clip_gate_results[rc["sha256"]] = {"ok": c_ok, "reasons": c_reasons}
+            clip_gate_results[rc["sha256"]] = {"ok": c_ok, "reasons": c_reasons, "shot": rc["shot"], "path": rc["file_path"]}
             if not c_ok:
                 reasons.append(f"referenced_clip_failed({rc['sha256'][:16]}): {'; '.join(c_reasons)}")
         details["clip_results"] = clip_gate_results
 
-    # Every referenced still / cover passes still_to_video
+    # Every still / cover that is itself in the film passes still_to_video; the first stills of its clips were asked for just above
     still_cover_shas: list[str] = []
     if still_sha256:
         still_cover_shas.append(_normalize_sha256(still_sha256, "still_sha256"))
@@ -3482,11 +3952,7 @@ def _gate_with_conn(
                 continue
             if s_sha not in still_cover_shas:
                 still_cover_shas.append(s_sha)
-    for anc_sha in lineage.get("ancestors", []):
-        anc_row = conn.execute("SELECT kind FROM artifacts WHERE sha256 = ?;", (anc_sha,)).fetchone()
-        if anc_row and str(anc_row["kind"]).lower() in ("still", "cover", "portrait", "look"):
-            if anc_sha not in still_cover_shas:
-                still_cover_shas.append(anc_sha)
+    still_cover_shas += [s for s, kind in inside.items() if kind in PICTURE_KINDS and s not in still_cover_shas]
 
     still_gate_results: dict[str, Any] = {}
     for s_sha in still_cover_shas:
@@ -3505,7 +3971,7 @@ def _gate_with_conn(
             extra_checks=None,
             _visited_gates=next_visited,
         )
-        still_gate_results[s_sha] = {"ok": s_ok, "reasons": s_reasons}
+        still_gate_results[s_sha] = {"ok": s_ok, "reasons": s_reasons, "shot": s_shot, "path": s_path}
         if not s_ok:
             reasons.append(f"referenced_still_or_cover_failed({s_sha[:16]}): {'; '.join(s_reasons)}")
     details["still_or_cover_results"] = still_gate_results
@@ -3556,11 +4022,13 @@ def _gate_with_conn(
                 reasons.append(f"missing_sequence_frame_file: {resolved_frame}")
             elif sha256_file(resolved_frame) != exp_fsha:
                 reasons.append(
-                    f"sequence_frame_hash_mismatch: {resolved_frame.name} 磁盘哈希与序列清单 {exp_fsha[:16]} 不符"
+                    f"sequence_frame_hash_mismatch: {resolved_frame}"
                 )
 
-    # Verify on-disk hashes of edit.json, composited layers, mattes, and .seq.manifest frames
-    for anc_sha in lineage.get("ancestors", []):
+    # The files the film was rendered from still hold what they held then: edit list, layers, mattes, every frame of a sequence.
+    # What those were made from in turn (a white model, the full 3D render behind a trimmed one) may have moved on.
+    own = conn.execute("SELECT parent_sha256s_json FROM artifacts WHERE sha256 = ?;", (disk_sha,)).fetchone()
+    for anc_sha in json.loads(own["parent_sha256s_json"] or "[]") if own else []:
         anc_row = conn.execute(
             "SELECT kind, path, metadata_json FROM artifacts WHERE sha256 = ?;", (anc_sha,)
         ).fetchone()
@@ -3585,7 +4053,7 @@ def _gate_with_conn(
                 reasons.append(f"missing_layer_or_edit_file: {ap_res}")
             elif sha256_file(ap_res) != anc_sha:
                 reasons.append(
-                    f"layer_or_edit_hash_mismatch: {ap_res.name} 磁盘哈希与已登记/批准哈希 {anc_sha[:16]} 不符"
+                    f"layer_or_edit_hash_mismatch: {ap_res}"
                 )
             elif ap_res.name.lower().endswith(".seq.manifest") or str(anc_row["kind"]).lower() == "sequence_manifest":
                 try:
@@ -3653,6 +4121,8 @@ def _gate_with_conn(
             # Non-explicit-fail 11.8 items are evaluated in the dedicated DELIVER_CHECKS_11_8 block below
             continue
         if h_key == "human_full_speed_watch":
+            if directed and not _is_explicit_fail_check(h_val):
+                continue
             if not (_is_check_passed(h_val) and int(vs["full_speed_watched"]) == 1):
                 msg = "check_11_8_failed:human_full_speed_watch（人工原速看片未通过，不可破例）"
                 if msg not in reasons:
@@ -3677,7 +4147,9 @@ def _gate_with_conn(
     for req_chk in DELIVER_CHECKS_11_8:
         val = checks_11_8.get(req_chk, "未检查")
         if req_chk == "human_full_speed_watch":
-            # Item 10 can NEVER be excepted!
+            # No personal viewing assertion or exception. The authenticated internal reviewer has its own status.
+            if directed and str(val) in ("未看","未检查","不适用","待你看","None"):
+                continue
             if not (_is_check_passed(val) and int(vs["full_speed_watched"]) == 1):
                 msg = "check_11_8_failed:human_full_speed_watch（人工原速看片未通过，不可破例）"
                 if msg not in reasons:

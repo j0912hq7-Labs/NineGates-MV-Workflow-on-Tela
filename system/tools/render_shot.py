@@ -1,4 +1,4 @@
-"""LMV 7.0 Dual-Mode Headless Blender 5.3.1 Runner (CLI launcher + internal `-P` script).
+"""LMV Dual-Mode Headless Blender 5.3.1 Runner (CLI launcher + internal `-P` script).
 
 - Outside Blender (`bpy` absent): validates `job.json` & `assets\\sets\\credits.json` (9-field CC0 / CC-BY 4.0
   gate rejecting NC/ND/SA/unknown), acquires `var\\gpu.lock` via `job_proc.GpuLock` (unless `--cpu-test`),
@@ -151,7 +151,7 @@ def _resolve_safe_project_dir(
     if not raw or "\x00" in raw:
         raise ValueError("--project 不能为空")
     norm_raw = raw[4:] if raw.startswith("\\\\?\\") else raw
-    if re.match(r"^[cCeEfF]:", norm_raw):
+    if norm_raw[:2].upper() in site_policy.DRIVES:
         raise ValueError(f"硬规则 19 拦截: --project 禁止指向 受保护的盘 ({raw!r})")
     if any(seg == ".." for seg in re.split(r"[\\/]+", norm_raw)):
         raise ValueError(f"路径穿越拦截: --project 禁止包含 '..' ({raw!r})")
@@ -166,150 +166,74 @@ def _resolve_safe_project_dir(
     return _assert_safe_write_path(target, root=root_res, is_dir=True, context="--project")
 
 
+def job_outputs(job: Mapping[str, Any], root: Path = DEFAULT_ROOT) -> tuple[list[Path], str]:
+    """(the files a Blender job writes, the name of the whole sequence or '' for a single picture)."""
+    fmt = str(job.get("file_format") or ("PNG" if str(job.get("mode") or "render3d").lower() == "previz" else "OPEN_EXR")).upper()
+    ext = ".png" if fmt == "PNG" else ".exr"
+    first = int(job.get("frame_start", 1))
+    last = int(job.get("frame_end", first))
+    out = (Path(root) / str(job.get("output_path") or job.get("output_dir") or "").strip()).resolve()
+    if job.get("output_path"):
+        folder, stem = out.parent, re.sub(r"#{2,}|%(?:0?\d+)?d", "", out.stem)
+        if last <= first and not job.get("animation") and stem == out.stem:
+            return [out], ""
+    else:
+        folder, stem = out, str(job.get("filename_prefix") or "frame_")
+    return [folder / f"{stem}{n:04d}{ext}" for n in range(first, last + 1)], str(folder / f"{stem}####{ext}")
+
+
+def job_inputs(job: Mapping[str, Any], report: Mapping[str, Any], root: Path = DEFAULT_ROOT) -> dict[str, Path]:
+    """{fingerprint: file} of the pictures, videos, fonts and models a 3D layer is made from: those the job names, and those Blender found in the scene."""
+    import reel
+    own, names, todo = {str(p).lower() for p in job_outputs(job, root)[0]}, [], [job]
+    while todo:
+        value = todo.pop()
+        todo += list(value.values()) if isinstance(value, Mapping) else value if isinstance(value, (list, tuple)) else []
+        names += [value] if isinstance(value, str) and value.lower().endswith((*reel.MEDIA, *reel.LICENSED)) else []
+    files = [p for p in ((Path(root) / n).resolve() for n in names) if p.is_file() and str(p).lower() not in own]
+    return {_sha256_file(p): p for p in files} | {str(got["sha256"]): Path(got["path"]) for got in report.get("pictures") or []}
+
+
 def register_render_output_in_state_db(
     project: str | os.PathLike[str] | None,
     job_obj: Mapping[str, Any],
     *,
+    is_trial: bool = False,
     root: str | os.PathLike[str] = DEFAULT_ROOT,
+    report: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Register rendered `.exr`/`.png` artifact or `.seq.manifest` into `state.db` when `state.db` exists."""
+    """Write what Blender rendered into the ledger of the film, with the pictures it was made from. One that he did not choose stays named
+    there, and the cards and the delivery stop at it."""
+    import reel
     if project is None or not str(project).strip() or state_db is None:
         return None
     root_path = Path(root).resolve()
     proj_dir = _resolve_safe_project_dir(project, root=root_path)
     if not state_db._db_exists(proj_dir):
         return None
-
-    meta = state_db.get_project_meta(proj_dir)
-    proj_tier = str(meta.get("license_tier") or "internal").strip().lower() if isinstance(meta, Mapping) else "internal"
-    if proj_tier not in ("internal", "release"):
-        proj_tier = "internal"
-
+    files, pattern = job_outputs(job_obj, root_path)
+    lost = [str(p) for p in files if not p.is_file()]
+    if lost:
+        raise RuntimeError(f"3D 没渲全，少了 {len(lost)} 张：{lost[0]}。再跑一次同一条命令")
     mode = str(job_obj.get("mode") or "render3d").lower()
-    fmt = str(job_obj.get("file_format") or ("PNG" if mode == "previz" else "OPEN_EXR")).upper()
-    ext = ".png" if fmt == "PNG" else ".exr"
-    f_start = int(job_obj.get("frame_start", 1))
-    f_end = int(job_obj.get("frame_end", f_start))
-    is_anim = bool(f_end > f_start or job_obj.get("animation", False))
+    about = dict(trial=is_trial, parents=reel.taken_in(proj_dir, job_inputs(job_obj, report or {}, root_path), ask=False), tool="render_shot.py", mode=mode)
+    if not pattern:
+        return {"registered": True, "is_sequence": False, "sha256": reel.book(proj_dir, files[0], "layer", "render_shot.py", **about), "path": str(files[0])}
 
-    is_out_dir = bool(job_obj.get("output_dir") and not job_obj.get("output_path"))
-    raw_out = str(job_obj.get("output_path") or job_obj.get("output_dir") or "").strip()
-    out_cand = Path(raw_out) if Path(raw_out).is_absolute() else (root_path / raw_out)
-    out_target = out_cand.resolve()
-
-    seq_files: list[Path] = []
-    seq_pattern_str = ""
-    if is_out_dir:
-        prefix = str(job_obj.get("filename_prefix") or "frame_")
-        seq_pattern_str = str(out_target / f"{prefix}####{ext}")
-        exact = [out_target / f"{prefix}{f:04d}{ext}" for f in range(f_start, f_end + 1)]
-        if all(p.is_file() for p in exact):
-            seq_files = sorted(exact, key=lambda p: p.name)
-        else:
-            seq_files = sorted((p for p in out_target.glob(f"{prefix}*{ext}") if p.is_file()), key=lambda p: p.name)
-    else:
-        raw_name = out_target.name
-        has_pat = bool(re.search(r"#{2,}", raw_name)) or bool(re.search(r"%(?:0?\d+)?d", raw_name))
-        if not is_anim and not has_pat and out_target.is_file():
-            single_sha = _sha256_file(out_target)
-            state_db.register_artifact(
-                proj_dir,
-                path=out_target,
-                kind="layer",
-                sha256=single_sha,
-                is_trial=False,
-                license_tier=proj_tier,
-                metadata={
-                    "tool": "render_shot.py",
-                    "mode": mode,
-                    "format": fmt,
-                    "release_ok": "可",
-                    "role": "production",
-                },
-                recorded_by="render_shot.py",
-            )
-            return {"registered": True, "is_sequence": False, "sha256": single_sha, "path": str(out_target)}
-
-        parent = out_target.parent
-        stem_base = re.sub(r"#{2,}|%(?:0?\d+)?d", "", out_target.stem)
-        seq_pattern_str = str(parent / f"{stem_base}####{ext}")
-        if parent.is_dir():
-            exact = [parent / f"{stem_base}{f:04d}{ext}" for f in range(f_start, f_end + 1)]
-            if exact and all(p.is_file() for p in exact):
-                seq_files = sorted(exact, key=lambda p: p.name)
-            else:
-                seq_files = sorted(
-                    (p for p in parent.glob(f"{stem_base}*{ext}") if p.is_file()),
-                    key=lambda p: p.name,
-                )
-
-    if not seq_files:
-        return None
-
-    manifest_lines = [f"{fp.name} {_sha256_file(fp)}\n" for fp in seq_files]
-    manifest_bytes = "".join(manifest_lines).encode("utf-8")
-    seq_sha = hashlib.sha256(manifest_bytes).hexdigest()
-
+    body = "".join(f"{fp.name} {_sha256_file(fp)}\n" for fp in files).encode("utf-8")
+    seq_sha = hashlib.sha256(body).hexdigest()
     mf_dir = _assert_safe_write_path(proj_dir / ".manifests", root=root_path, is_dir=True, context="seq_manifest_dir")
     mf_dir.mkdir(parents=True, exist_ok=True)
-    mf_path = _assert_safe_write_path(
-        mf_dir / f"{seq_sha}.seq.manifest",
-        root=root_path,
-        is_dir=False,
-        context="seq_manifest_file",
-    )
+    mf_path = _assert_safe_write_path(mf_dir / f"{seq_sha}.seq.manifest", root=root_path, is_dir=False, context="seq_manifest_file")
     if not (mf_path.is_file() and _sha256_file(mf_path) == seq_sha):
         tmp_mf = mf_dir / f"{seq_sha}.tmp.{os.getpid()}.seq.manifest"
-        tmp_mf.write_bytes(manifest_bytes)
+        tmp_mf.write_bytes(body)
         os.replace(tmp_mf, mf_path)
-
-    state_db.register_artifact(
-        proj_dir,
-        path=mf_path,
-        kind="layer",
-        sha256=seq_sha,
-        is_trial=False,
-        license_tier=proj_tier,
-        metadata={
-            "tool": "render_shot.py",
-            "mode": mode,
-            "format": fmt,
-            "is_sequence": True,
-            "sequence_pattern": seq_pattern_str,
-            "sequence_dir": str(seq_files[0].parent),
-            "source_in": f_start,
-            "frame_count": len(seq_files),
-            "release_ok": "可",
-            "role": "production",
-        },
-        recorded_by="render_shot.py",
-    )
-    if len(seq_files) == 1:
-        f0_sha = _sha256_file(seq_files[0])
-        if f0_sha != seq_sha:
-            state_db.register_artifact(
-                proj_dir,
-                path=seq_files[0],
-                kind="layer",
-                sha256=f0_sha,
-                is_trial=False,
-                license_tier=proj_tier,
-                metadata={
-                    "tool": "render_shot.py",
-                    "mode": mode,
-                    "format": fmt,
-                    "release_ok": "可",
-                    "role": "production",
-                },
-                recorded_by="render_shot.py",
-            )
-    return {
-        "registered": True,
-        "is_sequence": True,
-        "sha256": seq_sha,
-        "manifest_path": str(mf_path),
-        "frame_count": len(seq_files),
-    }
+    reel.book(proj_dir, mf_path, "layer", "render_shot.py", is_sequence=True, sequence_pattern=pattern, sequence_dir=str(files[0].parent),
+              source_in=int(job_obj.get("frame_start", 1)), frame_count=len(files), **about)
+    if len(files) == 1:
+        reel.book(proj_dir, files[0], "layer", "render_shot.py", **about)
+    return {"registered": True, "is_sequence": True, "sha256": seq_sha, "manifest_path": str(mf_path), "frame_count": len(files)}
 
 
 class ValidationResult(dict):
@@ -576,6 +500,21 @@ def check_previz_geometry(
         warnings=warnings,
         errors=errors,
     )
+
+
+JOB_KEYS = {
+    "mode", "blend", "engine", "samples", "use_denoising", "use_motion_blur", "motion_blur_position", "view_transform", "resolution", "fps", "frame_start", "frame_end", "animation",
+    "output_path", "output_dir", "filename_prefix", "file_format", "color_depth", "camera", "light_cues", "audio_json", "addons", "assets", "asset_ids", "visible_assets", "credits", "screens",
+    "render_human_character", "character_mesh_in_final", "note",
+}
+
+
+def job_gaps(job: Mapping[str, Any], blend: Path | None) -> list[str]:
+    """What Blender would not say: a word it does not know is passed over, and without a scene it renders its own cube."""
+    out = [f"这几格不认识：{'、'.join(odd)}。照 templates\\blender.json 写"] if (odd := sorted(set(job) - JOB_KEYS)) else []
+    if blend is None:
+        return [*out, "没写 blend（场景文件 .blend），渲出来的会是 Blender 自带的方块"]
+    return out if blend.is_file() else [*out, f"找不到场景文件 {blend}"]
 
 
 def validate_job(
@@ -892,6 +831,34 @@ def _blender_run_null_composite_test(in_path_str: str, out_path_str: str, *, dev
     return 0
 
 
+def _blender_pictures() -> list[dict[str, str]]:
+    """Every picture, video, font and linked file the scene uses, with its fingerprint, so that the layer can say what is inside it. A row of pictures
+    counts as one, like a rendered sequence: its fingerprint is that of the list of its files."""
+    out = []
+    for used in [*(f for f in bpy.data.fonts if f.filepath not in ("", "<builtin>")), *bpy.data.libraries]:
+        path = Path(bpy.path.abspath(used.filepath)).resolve()
+        if packed := getattr(used, "packed_file", None):
+            out.append({"path": str(path), "sha256": hashlib.sha256(packed.data).hexdigest()})
+        elif path.is_file():
+            out.append({"path": str(path), "sha256": _sha256_file(path)})
+    for used in [i for i in bpy.data.images if i.source in ("FILE", "SEQUENCE", "MOVIE", "TILED")] + list(bpy.data.movieclips):
+        if not used.users:
+            continue
+        if packed := getattr(used, "packed_file", None):
+            out.append({"path": str(Path(bpy.data.filepath) / used.name), "sha256": hashlib.sha256(packed.data).hexdigest()})
+            continue
+        path = Path(bpy.path.abspath(used.filepath)).resolve()
+        many = re.sub(r"<UDIM>|\d+(?=\.\w+$)", "*", path.name) if used.source in ("SEQUENCE", "TILED") else path.name
+        files = sorted(path.parent.glob(many))
+        shas = [_sha256_file(p) for p in files]
+        if len(files) == 1:
+            out.append({"path": str(files[0]), "sha256": shas[0]})
+        elif files:
+            body = "".join(f"{p.name} {sha}\n" for p, sha in zip(files, shas))
+            out.append({"path": str(path.parent / many.replace("*", "####")), "sha256": hashlib.sha256(body.encode("utf-8")).hexdigest()})
+    return out
+
+
 def _blender_run_job(job_json_path: str, *, device: str, cpu_test: bool) -> int:
     import addon_utils  # type: ignore[import-not-found]
 
@@ -1026,6 +993,7 @@ def _blender_run_job(job_json_path: str, *, device: str, cpu_test: bool) -> int:
         "filepath": scene.render.filepath,
         "elapsed_s": elapsed_s,
     }
+    report["pictures"] = _blender_pictures()
     rep_out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     print("LMV_BLENDER_JOB_DONE " + json.dumps(report, ensure_ascii=False), flush=True)
     return 0
@@ -1066,8 +1034,13 @@ def launch_blender_process(
     log_file: str | os.PathLike[str] | None = None,
     timeout: float = 3600.0,
     root: str | os.PathLike[str] = DEFAULT_ROOT,
+    project: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
-    """Acquire `var\\gpu.lock` (unless `cpu_test=True`) and run headless Blender 5.3.1 in Win32 Job Object."""
+    """Run headless Blender 5.3.1 in a Win32 Job Object. `cpu_test` needs no lock on the GPU; the user's stop and the
+    tools lock hold for it all the same."""
+    import flow
+    import line
+    film = line.project_of(project or None)
     root_path = Path(root).resolve()
     job_proc.system_resources(root_path, enforce=True)
     blender_exe = resolve_blender_exe(root_path)
@@ -1109,13 +1082,15 @@ def launch_blender_process(
         log_p.unlink()
 
     def _exec() -> Any:
-        return job_proc.run_in_job(cmd, cwd=log_p.parent, env=env, log_file=log_p, timeout=timeout)
+        return job_proc.run_in_job(cmd, cwd=log_p.parent, env=env, log_file=log_p, timeout=timeout, poll_fn=flow.stop_heard(film))
 
     if cpu_test:
+        flow.house_rules(film)
         res = _exec()
     else:
         lock_file = root_path / "var" / "gpu.lock"
         with job_proc.GpuLock(lock_file, host="lmv", job=job_name, wait=True):
+            flow.house_rules(film)
             job_proc.system_resources(root_path, enforce=True)
             vram = job_proc.query_gpu_vram_mib(lock_file, force_unlocked_check=True)
             if vram.get("unowned_vram_alert"):
@@ -1123,6 +1098,8 @@ def launch_blender_process(
             res = _exec()
 
     log_txt = log_p.read_text(encoding="utf-8", errors="replace") if log_p.is_file() else ""
+    if res.stop_reason:
+        raise RuntimeError(f"3D 没渲完：{res.stop_reason}。经过在 {log_p}")
     if res.returncode != 0:
         raise RuntimeError(f"Blender 5.3.1 无界面执行失败 (rc={res.returncode}):\n{log_txt[-1800:]}")
 
@@ -1141,6 +1118,7 @@ def run_null_composite_cli(
     out_exr: str | os.PathLike[str],
     *,
     cpu_test: bool = False,
+    project: str | os.PathLike[str] | None = None,
     root: str | os.PathLike[str] = DEFAULT_ROOT,
 ) -> dict[str, Any]:
     """Launch headless Blender 5.3.1 Standard-view null-composite test from external Python CLI."""
@@ -1173,6 +1151,7 @@ def run_null_composite_cli(
         cpu_test=cpu_test,
         log_file=log_p,
         root=root_path,
+        project=project,
     )
     if not rep_file.is_file():
         raise RuntimeError(f"未找到空合成检验报告: {rep_file}")
@@ -1192,15 +1171,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"render_shot blender error | {exc}", file=sys.stderr, flush=True)
             return 1
 
-    ap = argparse.ArgumentParser(description="LMV 7.0 Blender 5.3.1 无界面渲染器与资产合规门禁")
+    ap = argparse.ArgumentParser(description="LMV Blender 5.3.1 无界面渲染器与资产合规门禁")
     ap.add_argument("--mode", choices=["previz", "render3d", "composite", "null-test", "validate-credits"], default="render3d")
     ap.add_argument("--job", type=Path, help="Blender 渲染任务 JSON 路径")
     ap.add_argument("--blend", type=Path, help="可选 .blend 工程文件路径（不传则覆盖 job.json 中的 blend）")
     ap.add_argument("--credits", type=Path, help="可选 assets\\sets\\credits.json 路径")
     ap.add_argument("--verify-asset-files", action="store_true", help="对 credits.json 中登记的本地文件逐个核验真实 SHA-256")
     ap.add_argument("--null-composite-test", nargs=2, type=Path, metavar=("IN_EXR", "OUT_EXR"), help="运行 5.3.1 Standard 视图空合成 <= 0.02/1023 验证")
-    ap.add_argument("--cpu-test", action="store_true", help="显式 CPU 测试模式（生产渲染禁止使用，默认强制 OPTIX GPU）")
-    ap.add_argument("--project", type=str, default=None, help="可选项目名或目录（若该项目已存在 state.db，自动登记 EXR 序列清单 .seq.manifest 或渲染产物）")
+    ap.add_argument("--cpu-test", action="store_true", help="不用显卡试渲一次；渲出来的登记成试拍，进不了片子")
+    ap.add_argument("--project", type=str, default=None, help="片子的文件夹名；东西放在片子的文件夹里可以不写。渲出来的东西登记在它名下")
     ap.add_argument("--plan", action="store_true", help="仅校验 job.json 与 credits.json 并打印命令计划，不启动 Blender")
 
     args = ap.parse_args(list(argv) if argv is not None else None)
@@ -1220,6 +1199,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.null_composite_test[0],
                 args.null_composite_test[1],
                 cpu_test=args.cpu_test,
+                project=args.project,
                 root=DEFAULT_ROOT,
             )
             print(json.dumps(rep, ensure_ascii=False, indent=2))
@@ -1247,6 +1227,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             blend_p = args.blend or (Path(job_obj["blend"]) if job_obj.get("blend") else None)
             if blend_p is not None and not blend_p.is_absolute():
                 blend_p = (DEFAULT_ROOT / blend_p).resolve()
+            if gaps := job_gaps(vres.job, blend_p):
+                print(json.dumps({"ok": False, "errors": gaps}, ensure_ascii=False, indent=2), file=sys.stderr)
+                return 2
 
             if args.plan:
                 blender_exe = resolve_blender_exe(DEFAULT_ROOT)
@@ -1271,6 +1254,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(json.dumps({"ok": True, "argv": cmd_preview}, ensure_ascii=False, indent=2))
                 return 0
 
+            import reel
+            outputs = job_outputs(job_obj)[0]
+            if blend_p is not None:
+                job_obj["blend"] = str(blend_p)  # named on the command line, it is part of the layer all the same
+            film = reel.film_of(args.project, *outputs[:1])  # the film that is asked is also the one the picture is filed under
+            reel.keep_off(outputs, film)
+            if vres.mode == "render3d" and not args.cpu_test:  # a trial and a white model never get into the film
+                reel.taken_in(film, job_inputs(job_obj, {}))
             # Persist normalized mode if overridden by CLI (`LMV.cmd previz ...` / `render3d ...`)
             effective_job_path = jpath
             if job_obj.get("mode") != json.loads(jpath.read_text(encoding="utf-8-sig")).get("mode"):
@@ -1301,13 +1292,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 job_name=f"{vres.mode}_{jpath.stem}",
                 cpu_test=args.cpu_test,
                 root=DEFAULT_ROOT,
+                project=film,
             )
             payload = (
                 json.loads(result_json.read_text(encoding="utf-8"))
                 if result_json.is_file()
                 else {"ok": True, "elapsed_s": res["elapsed_s"]}
             )
-            reg_info = register_render_output_in_state_db(args.project, job_obj, root=DEFAULT_ROOT)
+            reg_info = register_render_output_in_state_db(film, job_obj, is_trial=args.cpu_test, root=DEFAULT_ROOT, report=payload)
             if reg_info is not None:
                 payload["state_db_registration"] = reg_info
             print(json.dumps(payload, ensure_ascii=False, indent=2))

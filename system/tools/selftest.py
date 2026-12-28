@@ -8,8 +8,11 @@ from pathlib import Path
 import sys,json,itertools
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import lmv
-from lmv import ROOT,PROJECT,read,sha,require,asset,recipe,PROFILES
+import sheet
+from lmv import ROOT,read,sha,require,asset,recipe,PROFILES
 from cuts import compile_cuts
+
+PROJECT = ROOT / 'projects/DEMO-R1'  # the film whose old songs and prompts these fixed numbers belong to
 
 def expect_stop(fn,*args):
     try:fn(*args)
@@ -86,12 +89,12 @@ def test():
     expect_stop(compile_cuts,s,track,1300000)
     expect_stop(compile_cuts,dict(s,until_frame=698),track,2200000)
     for name,look in read(PROJECT/'looks.json').items():
-        path=lmv.project_file(look['prompt'])
-        assert path.read_text('utf8').strip().startswith('chr_a01_woman') and look['reference'].startswith('anchor.')
+        path=lmv.project_file(look['prompt'], PROJECT)
+        assert path.read_text('utf8').strip().startswith(sheet.trigger().rstrip(', ')) and look['reference'].startswith('anchor.')
         assert asset(look['reference'],True).exists()
         assert look['width']%32==look['height']%32==0
     for q in ('hook','verse','irisA','irisB','irisC','irisD'):
-        prompt=lmv.project_file(q).read_text('utf8')
+        prompt=lmv.project_file(q, PROJECT).read_text('utf8')
         for section in ('subject_definitions','summary','retention_analysis','detailed_description','overall_soundscape','non_diegetic_music'):
             assert prompt.count(section+':')==1
         assert q in track['segments']
@@ -104,7 +107,7 @@ def test():
         assert (path.parent/'../../../system/skills/live-action-mv/SKILL.md').resolve(strict=True)==ROOT/'system/skills/live-action-mv/SKILL.md'
     matrix=recipe_grid()
     frames=review_archives()
-    state=lmv.history()
+    state=lmv.history(PROJECT)
     print(json.dumps(dict(offline=True,production=lmv.DB['default'],archive_pairs=2,frames=sum(frames),cut_frames=sum(x['cut']for x in rows),
         permutations=len(matrix),allowed=sum(matrix.values()),rejected=len(matrix)-sum(matrix.values()),handoff_revision=state[0],agents_share_core=True,
         note='Validation checks files and frozen records. It does not re-create or re-grade removed media.'),ensure_ascii=False,indent=2))

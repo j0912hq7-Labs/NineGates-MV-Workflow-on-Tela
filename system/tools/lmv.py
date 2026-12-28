@@ -12,6 +12,7 @@ import site_policy  # noqa: E402
 from contextlib import contextmanager
 import argparse
 import datetime
+import errno
 from fractions import Fraction
 import hashlib
 import importlib
@@ -21,9 +22,11 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess as sp
 import sys
 import time
+import traceback
 import wave
 
 TOOLS = Path(__file__).resolve().parent
@@ -34,11 +37,15 @@ ROOT = TOOLS.parents[1]
 SYS = ROOT / 'system'
 MODELS = ROOT / 'assets/models/tela'
 JOBS = ROOT / 'var/jobs'
-PROJECT = ROOT / 'projects/DEMO-R1'
 
+import flow  # noqa: E402
 import job_proc  # noqa: E402
+import line  # noqa: E402
+import rights  # noqa: E402
+import shots  # noqa: E402
 import state_db  # noqa: E402
 import identity_eval  # noqa: E402
+import words  # noqa: E402
 
 os.environ.update(job_proc.temp_env(ROOT))
 
@@ -128,27 +135,43 @@ CLIP_APPROVAL_GATE_NAMES = set(state_db._CLIP_SELECTION_GATES)
 MASTER_APPROVAL_GATE_NAMES = set(state_db._MASTER_DELIVER_GATES) | {'终版'}
 _MACHINE_ONLY_CLIP_CHECKS = frozenset({'flash', 'tone', 'audio_xcorr', 'mouth_motion', 'multi_person'})
 
-FORWARDED_TOOLS: dict[str, tuple[str, list[str] | None]] = {
-    'review': ('review', None),
-    'cuts': ('cuts', None),
-    'lint': ('lint', None),
-    'gates': ('gates', None),
-    'shots': ('shots', None),
-    'clean': ('clean', None),
-    'learn': ('learn', None),
-    'doctor': ('doctor', None),
-    'sync-skills': ('sync_skills', None),
-    'beats': ('beats', None),
-    'align': ('align', None),
-    'subs': ('subs', None),
-    'mg': ('mg', None),
-    'previz': ('render_shot', ['--mode', 'previz']),
-    'render3d': ('render_shot', ['--mode', 'render3d']),
-    'matte': ('matte', None),
-    'track': ('track', None),
-    'post': ('post', None),
-    'deliver': ('deliver', None),
+# command: (module, arguments it always gets, what it is for)
+FORWARDED_TOOLS: dict[str, tuple[str, list[str], str]] = {
+    'review': ('review', [], '量一张图或一条视频里的脸像不像她'),
+    'cuts': ('cuts', [], '查剪辑表'),
+    'lint': ('lint', [], '查提示词和参数'),
+    'gates': ('gates', [], '查一条视频的闪光、明暗、嘴和声音'),
+    'shots': ('shots', [], '查分镜单'),
+    'clean': ('clean', [], '列出能清理的文件；删之前要用户点头'),
+    'learn': ('learn', [], '查以前的教训，记一条新的'),
+    'doctor': ('doctor', [], '给技能、手册和工具做体检'),
+    'sync-skills': ('sync_skills', [], '把技能更新到几个客户端'),
+    'beats': ('beats', [], '量歌、分段、做时间表'),
+    'piece': ('piece', [], '片子只用歌的一段：切出这一段，逐采样核对'),
+    'readtest': ('readtest', [], '读话测试：发题、收卷、打分。过了线的一端才开模型读法'),
+    'align': ('align', [], '对一句词每个字的时间'),
+    'subs': ('subs', [], '出字幕文件，查字幕文件'),
+    'mg': ('mg', [], '渲歌词和标题的动画层，查动画层'),
+    'previz': ('render_shot', ['--mode', 'previz'], '渲三维白模'),
+    'render3d': ('render_shot', ['--mode', 'render3d'], '渲三维物件和光'),
+    'matte': ('matte', [], '抠人'),
+    'track': ('track', [], '跟踪画面里的点、屏幕和脸'),
+    'post': ('post', [], '合成、调色、出整片'),
+    'deliver': ('deliver', [], '压交付文件，查交付文件'),
 }
+NO_FILM = ('gates', 'clean', 'learn', 'sync-skills', 'align', 'subs', 'readtest')
+LINE_HELP = '''做片子走这几条，先跑 next：
+  next   读他的新回话，说做到哪、下一条命令是什么
+  book   读话的 AI 报：他那条话的第几句是什么意思（程序核出处）
+  show   做一张卡，给他看、等他回编号
+  decide 代办：他在代办卡上交给你的那一步，由你定
+  halt   你自己叫停正在跑的显卡活
+  still  照他点过头的单子出定妆图
+  video  照他点过头的单子出视频
+  audit  把账上的原话和选过的文件重新核一遍
+  evals  跑全部测试
+
+技术试拍：LMV.cmd trial still|video 作业名 --prompt …，要先 show trial。出来的东西进不了片子。'''
 
 
 def require(value, message):
@@ -157,18 +180,15 @@ def require(value, message):
 
 
 def read(path):
-    return json.loads(Path(path).read_text('utf-8-sig'))
+    try:
+        return json.loads(Path(path).read_text('utf-8-sig'))
+    except ValueError as exc:  # cut off or not JSON: without the name nobody knows which file to look at
+        raise ValueError(f'{path} 读不出来，内容不完整或者写错了：{exc}') from exc
 
 
-def save(path, data):
-    with Path(path).open('x', encoding='utf8', newline='\n') as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-        f.write('\n')
-
-
-def write_json_atomic(path, data):
+def _put(path, data, move):
+    """The whole file or none of it: written beside its place, on the disk, and only then given its name."""
     target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f'{target.name}.tmp.{os.getpid()}')
     payload = (json.dumps(data, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
     try:
@@ -176,13 +196,19 @@ def write_json_atomic(path, data):
             fh.write(payload)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, target)
+        move(tmp, target)
     finally:
-        if tmp.exists():
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+        tmp.unlink(missing_ok=True)
+
+
+def save(path, data):
+    """A new file. One that exists is never overwritten: on Windows os.rename refuses it."""
+    _put(path, data, os.rename)
+
+
+def write_json_atomic(path, data):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    _put(path, data, os.replace)
 
 
 def sha(p):
@@ -260,6 +286,11 @@ def inspect_media(p):
             [asset('ffprobe'), '-v', 'error', '-show_streams', '-show_format', '-of', 'json', p]
         )
     )
+
+
+def duration(p) -> float:
+    """Seconds of a media file. Some containers write it for the file and not for the picture track."""
+    return float(inspect_media(p)['format']['duration'])
 
 
 def stream(p, kind):
@@ -387,10 +418,10 @@ def assert_safe_project_dir(p: Path) -> Path:
     return resolved
 
 
-def resolve_project_dir(project_arg=None) -> Path:
-    if project_arg is None or not str(project_arg).strip():
-        return assert_safe_project_dir(PROJECT)
-    raw = str(project_arg).strip()
+def resolve_project_dir(project_arg) -> Path:
+    """The folder of a named film. Without a name there is no film: a built-in one took the work of another film for its own."""
+    raw = str(project_arg or '').strip()
+    require(raw, '没写是哪部片子，加上 --project 名字（projects 里的文件夹名）')
     _reject_raw_forbidden_drive(raw, '项目状态')
     raw_parts = Path(raw).parts
     require('..' not in raw_parts, f'拒绝含 .. 的项目路径遍历: {raw!r}')
@@ -411,10 +442,9 @@ def resolve_project_dir(project_arg=None) -> Path:
     return assert_safe_project_dir(ROOT / 'projects' / raw)
 
 
-def project_file(name, project_dir=None):
+def project_file(name, project_dir):
     require(re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', name), '提示词文件名无效')
-    base = PROJECT if project_dir is None else Path(project_dir)
-    p = base / 'prompts' / (name + '.txt')
+    p = Path(project_dir) / 'prompts' / (name + '.txt')
     require(p.is_file(), f'缺少提示文件 {p}')
     return p
 
@@ -469,7 +499,7 @@ def environment(dest):
     base_env = {
         k: v
         for k, v in os.environ.items()
-        if not k.upper().startswith(('TELA_', 'H3_', 'COMFYUI_', 'SDCPP_'))
+        if not k.upper().startswith(('TELA_', 'H3_', 'COMFYUI_', 'SDCPP_', 'LMV_Q21_'))
     }
     env = job_proc.temp_env(ROOT, base_env)
     cache = ROOT / 'var/cache'
@@ -519,13 +549,13 @@ def _verify_balanced_d_tags(txt: str) -> int:
     return pairs
 
 
-def validate_audio_prompt_style(txt: str, audio_style: str = 'auto') -> tuple[str, list[str]]:
+def validate_audio_prompt_style(txt: str, audio_style: str = 'auto', pictures: int = 1) -> tuple[str, list[str]]:
     """Validate prompt audio tags per Section 3.6 styles `a`/`b`/`c`/`legacy`/`auto` (Defect #3)."""
     require(audio_style in AUDIO_STYLES, f'未知音频提示写法 {audio_style}')
     require(not txt.startswith('\ufeff'), '视频提示请用 UTF-8 无 BOM')
     require(
-        '<Picture 1>' in txt and '<Picture 2>' not in txt and '<Audio 2>' not in txt,
-        '提示与单图单人声输入不符',
+        {int(n) for n in re.findall(r'<Picture (\d+)>', txt)} == set(range(1, pictures + 1)) and '<Audio 2>' not in txt,
+        f'提示词里写的参考图和真的传进去的 {pictures} 张对不上，或者写了第二路人声',
     )
     d_pair_count = _verify_balanced_d_tags(txt)
 
@@ -579,11 +609,23 @@ def validate_audio_prompt_style(txt: str, audio_style: str = 'auto') -> tuple[st
     raise ValueError('提示词同时使用 <Audio 1> 时，(S1) 与 <d>...</d> 必须成对出现（写法 c）或同时省略（写法 b/legacy）')
 
 
-def _get_project_tier_readonly(project_dir: Path) -> str:
-    if not (project_dir / 'state.db').is_file():
-        return 'internal'
-    meta = state_db.get_project_meta(project_dir)
-    return str(meta['license_tier']) if meta else 'internal'
+def film_tier(project_dir: Path) -> str:
+    """Who will see the film, by his own answer: internal is for him alone, release for anybody else."""
+    return line.fm.audience(project_dir)
+
+
+def tier_of(file: Path) -> str:
+    """The tier of the film a file was made for. The programs that measure ask here, so that nobody has to tell them."""
+    here, films = file.resolve(), ROOT / 'projects'
+    name = here.relative_to(films).parts[0] if here.is_relative_to(films) else line.fm.recall(here.parent / 'plan.json').get('project')
+    return film_tier(films / name) if name else 'internal'
+
+
+def licence(project_dir: Path, sha256: str, kind: str = 'reference') -> tuple[str, str]:
+    """(licence tier, release_ok) of a picture or recording the film is made from, as registry.json, credits.json or song.json has it."""
+    import reel
+    tier, about = reel._source(project_dir, sha256.lower(), kind)
+    return ('internal', '待核') if about.get('unknown_lineage') else (tier, about['release_ok'])
 
 
 def _lookup_asset_or_challenger(key: str) -> dict:
@@ -598,38 +640,67 @@ def _lookup_asset_or_challenger(key: str) -> dict:
     raise ValueError(f'模型或组件键未在 registry.json 登记 (Hard Rule 20): {key!r}')
 
 
-def _check_project_release_models(project_dir: Path, used_keys) -> str:
-    proj_tier = _get_project_tier_readonly(project_dir)
-    if proj_tier == 'release':
-        bad = []
-        for k in used_keys:
-            row = _lookup_asset_or_challenger(k)
-            if row.get('release_ok') != '可' or row.get('role', 'production') != 'production':
-                bad.append(f"{k}(release_ok={row.get('release_ok')!r}, role={row.get('role', 'production')!r})")
-        require(not bad, 'release 项目严禁使用非可商用或非生产模型 (Hard Rule 20): ' + ', '.join(bad))
-    return proj_tier
+def _closed(keys) -> list[str]:
+    """Those of these models that may not be used in a film for others."""
+    rows = {k: _lookup_asset_or_challenger(k) for k in keys}
+    return [k for k, row in rows.items() if row.get('release_ok') != '可' or row.get('role', 'production') != 'production']
 
 
-def _require_gpu_render_auth(project_dir: Path, required_gate: str) -> dict:
-    """Require an active user `'出图'` or `'出视频'` approval row in `state.db` before production GPU run."""
-    require(
-        (project_dir / 'state.db').is_file(),
-        f'缺少有效的用户 "{required_gate}" 授权记录 (Hard Rule 1 & 4): 请先用 LMV.cmd approve --gate {required_gate} 登记用户原话',
-    )
-    ev = state_db.evaluate_approvals(project_dir)
-    matches = [
-        row
-        for row in ev['active']
-        if row['kind'] == 'approval' and str(row['gate']).strip() == required_gate
-    ]
-    require(
-        bool(matches),
-        f'缺少有效的用户 "{required_gate}" 授权记录（或此前授权已撤销）: 请先用 LMV.cmd approve --gate {required_gate} 登记用户原话',
-    )
-    return matches[-1]
+STILL_ROLES = ('sd', 'image.qwen21', 'image.texture', 'text.shared8', 'image.id3250')
+CONTROL_ROLES = ('sd.q21fun', 'image.control.qwen21fun')
+CLIP_ROLES = ('tela', 'ffmpeg', 'ffprobe', 'video.vae', 'sound.vae', 'text.shared8', 'text.plato')
 
 
-def _run_pre_gpu_lint(kind: str, cmd: list, roles: list[str], *, trial: bool, proj_tier: str, audio_style: str | None = None):
+def roles_of(what: str) -> tuple[str, ...]:
+    """The models every still, or every clip, is made with."""
+    if what == 'still':
+        return tuple(k for k in STILL_ROLES if k != 'image.id3250' or not unregistered(k))  # the character's own LoRA is optional
+    return (*CLIP_ROLES, DB['video'][DB['default']])
+
+
+def _boosters(profile: str, mode: str) -> list[str]:
+    """The speed-up and upscaling models a clip of this kind needs on top."""
+    return [k for k in (PROFILES[profile][3], 'up.3d' if mode != 'direct' else '') if k]
+
+
+def models_ahead(project_dir: Path) -> list[str]:
+    """Every model the film will be made with, as far as its sheets say. A cover is one picture and needs no clip."""
+    import sheet
+    film, need = line.fm.Film(project_dir), [*roles_of('still'), *roles_of('video')]
+    for spec in (film.bundle(s).shot for s in film.shots if film.why('sheets', s) is None):
+        need += [*(CONTROL_ROLES if spec['shoot'].get('control') else ()), *(() if shots.is_cover(spec) else _boosters(*sheet.TIERS.get(spec['recipe'], ('base16', 'direct'))))]
+    return need
+
+
+def need_open(project_dir: Path, keys) -> None:
+    """One picture or clip of a film for others: the models it is made with have to be free for that."""
+    closed = _closed(keys) if film_tier(project_dir) == 'release' else []
+    require(not closed, f'这部片子会给别人看，{"、".join(closed)} 不准公开用，或者还没查清，这一步不能做。把这句告诉用户')
+
+
+# portrait() picks the decoding in blocks itself, so what helps is where to look, not that it was picked.
+SEAM_NOTE = '提醒：图是分块解码的。放大看脸中间有没有一条发紫的竖缝，有就在笔记里写 "问题": ["脸中间发紫"]'
+_noted: set[str] = set()
+
+
+def _remark(texts) -> None:
+    """Each remark once: one command makes several pictures from one recipe."""
+    for text in filter(None, texts):
+        if text not in _noted:
+            _noted.add(text)
+            print(text, file=sys.stderr)
+
+
+def _run_pre_gpu_lint(
+    kind: str,
+    cmd: list,
+    roles: list[str],
+    *,
+    trial: bool,
+    proj_tier: str,
+    audio_style: str | None = None,
+    engine_env: dict | None = None,
+):
     """Run `lint.py` programmatic checks fail-closed before launching any GPU render (BLOCKING-6)."""
     import lint as lint_mod
 
@@ -641,6 +712,8 @@ def _run_pre_gpu_lint(kind: str, cmd: list, roles: list[str], *, trial: bool, pr
     reg_view = dict(DB, assets=reg_assets)
     pins = {k: _lookup_asset_or_challenger(k)['sha256'] for k in roles}
     plan_obj = {'argv': cmdstrings(cmd), 'asset_pins': pins, 'trial': bool(trial)}
+    if engine_env:
+        plan_obj['env'] = dict(engine_env)
 
     if kind == 'still':
         rep = lint_mod.lint_still_plan(plan_obj, compat=compat, registry=reg_view)
@@ -658,13 +731,28 @@ def _run_pre_gpu_lint(kind: str, cmd: list, roles: list[str], *, trial: bool, pr
         licenses_db=read(SYS / 'skills/live-action-mv/data/licenses.json'),
         is_trial=bool(trial),
     )
+    # The words of a shot come from its sheet and were checked with it; a remark about them helps only somebody who wrote them himself, for a trial.
+    _remark(SEAM_NOTE if w.get('code') == 'W_VAE_TILE_512' else f"提醒：{w.get('message')}" if trial else '' for w in rep.get('warnings') or [])
     all_errs = list(rep.get('errors') or []) + list(lic_errs or [])
     if all_errs:
         formatted = '; '.join(f"{e.get('code')}: {e.get('message')}" for e in all_errs)
         raise ValueError(f'送显卡前 lint 检查未通过: {formatted}')
 
 
-def launch(cmd, dest, inputs, used, timeout, *, project: str | None = None):
+def launch(
+    cmd,
+    dest,
+    inputs,
+    used,
+    timeout,
+    *,
+    ticket: flow.Ticket,
+    recipe: dict,
+    project: str | None = None,
+    engine_env: dict | None = None,
+    dll_dir: Path | None = None,
+    control: dict | None = None,
+):
     cmd = cmdstrings(cmd)
     dest = Path(dest)
     require(not dest.exists(), f'作业名已存在 {dest.name}')
@@ -689,6 +777,9 @@ def launch(cmd, dest, inputs, used, timeout, *, project: str | None = None):
     )
     require(not dest.exists(), f'目标已存在，请换任务名 {dest}')
     env = environment(dest)
+    env.update(engine_env or {})
+    if dll_dir is not None:
+        env['PATH'] = str(dll_dir) + os.pathsep + env.get('PATH', '')
     with single_gpu(dest.name, wait=True):
         vram_info = job_proc.query_gpu_vram_mib(
             ROOT / 'var/gpu.lock',
@@ -698,9 +789,11 @@ def launch(cmd, dest, inputs, used, timeout, *, project: str | None = None):
         if vram_info.get('unowned_vram_alert'):
             raise RuntimeError(vram_info['warning'])
 
+        flow.spend(ticket, dest.name, recipe)
         dest.mkdir(parents=True, exist_ok=False)
         plan = dict(
             argv=cmd,
+            **flow.receipt(ticket, dest.name),
             source_sha256={str(p): sha(p) for p in inputs},
             asset_pins=pins,
             measurement='full sha256 before rendering',
@@ -709,9 +802,16 @@ def launch(cmd, dest, inputs, used, timeout, *, project: str | None = None):
         )
         if project and str(project).strip():
             plan['project'] = str(project).strip()
+        if engine_env:
+            plan['engine_env'] = dict(engine_env)
+        if dll_dir is not None:
+            plan['dll_dir'] = str(dll_dir)
+        if control:
+            plan['control'] = dict(control)
         save(dest / 'plan.json', plan)
         print(f'渲染 {dest.name}  可用资源 MiB {free}', flush=True)
         low = free.copy()
+        listen = flow.stop_heard(ticket)
 
         def _poll_resources():
             nonlocal low
@@ -723,8 +823,8 @@ def launch(cmd, dest, inputs, used, timeout, *, project: str | None = None):
                 or x['ram'] < 2850
                 or x['system'] < job_proc.MIN_SYSTEM_DRIVE_MIB
             ):
-                return f'stop at {x}'
-            return True
+                return f'电脑内存或磁盘见底，LMV 自己停的（不是显卡报错）{x}'
+            return listen()
 
         jr = job_proc.run_in_job(
             cmd,
@@ -744,38 +844,298 @@ def launch(cmd, dest, inputs, used, timeout, *, project: str | None = None):
         )
         save(dest / 'run.json', summary)
         print(summary, flush=True)
-        require(jr['returncode'] == 0 and not halt, f'渲染未完成，查看 {dest}/engine.log')
+        require(jr['returncode'] == 0 and not halt, f'渲染未完成{"：" + halt if halt else ""}，经过在 {dest}/engine.log')
         require(all(sha(Path(p)) == h for p, h in plan['source_sha256'].items()), '输入在渲染时被改动')
 
 
-def portrait(a):
-    trial = bool(getattr(a, 'trial', False))
-    require(
-        a.vae == 'texture' or trial,
-        '生产定妆只允许 --vae texture；官方 stock VAE 仅允许显式加 --trial 作实验对照 (Defect #5)',
+CONTROL_KEYS = {'kind', 'file', 'sha256', 'source_sha256', 'gain', 'full_until', 'fade_until', 'vae_tile', 'mmap', 'max_ram'}
+
+
+def _still_control(spec, proj_dir: Path, w: int, h: int) -> dict:
+    """Validate the optional `control` block of a recipe (one depth OR pose map for `sd.q21fun`)."""
+    require(isinstance(spec, dict), 'control 必须是对象')
+    unknown = set(spec) - CONTROL_KEYS
+    require(not unknown, f'control 含未知字段: {sorted(unknown)}')
+    kind = str(spec.get('kind', ''))
+    require(kind in ('depth', 'pose'), 'control.kind 只能是 depth 或 pose，两路不能同开 (F40)')
+    rel = Path(str(spec['file']))
+    require(not rel.is_absolute() and '..' not in rel.parts and rel.suffix.lower() == '.ppm', 'control.file 须为项目内相对路径的 .ppm')
+    ppm = (proj_dir / rel).resolve(strict=True)
+    require(ppm.is_relative_to(proj_dir.resolve()) and str(ppm).isascii(), f'控制图须在项目目录内且路径为纯英文: {ppm}')
+    want = str(spec['sha256']).strip().lower()
+    source = str(spec['source_sha256']).strip().lower()
+    require(all(re.fullmatch(r'[0-9a-f]{64}', x) for x in (want, source)), 'control.sha256 与 source_sha256 须为 64 位十六进制')
+    require(sha(ppm) == want, f'控制图和 control 里写的指纹对不上: {ppm}')
+    data = ppm.read_bytes()
+    head = f'P6\n{w} {h}\n255\n'.encode('ascii')
+    require(data.startswith(head) and len(data) == len(head) + w * h * 3, f'控制图须为 {w}x{h} 的 8 位 P6 PPM，与画布逐像素同尺寸')
+    px = data[len(head) :]
+    require(max(px) - min(px) >= 32, '控制图几乎是纯色，拒绝送显卡')
+    if kind == 'depth':
+        require(px[0::3] == px[1::3] == px[2::3], '深度图三个通道必须相同')
+    # Without a point where it lets go, a depth map paints its own grey blocks into the picture. The sheet has to say it, nothing is filled in here.
+    require(not (missing := [k for k in ('gain', 'full_until', 'fade_until') if k not in spec]), f'控制图没写 {"、".join(missing)}：强度多大、什么时候放手，要写明')
+    gain, full, fade = (float(spec[k]) for k in ('gain', 'full_until', 'fade_until'))
+    require(0 < gain <= 1 and 0 <= fade < full <= 1, 'control 强度或衰减区间无效')
+    tile = str(spec.get('vae_tile', '768x768'))
+    require(tile in ('none', '512x512', '768x768', '1024x1024'), 'control.vae_tile 无效')
+    # F52: mapped weights stay in the working set (about 28 GB) and the memory guard stopped the run after 22 seconds.
+    # Unmapped inside 10 GiB it finished, so that is what a sheet gets without having to know about it.
+    mmap = spec.get('mmap', False)
+    require(isinstance(mmap, bool), 'control.mmap 只能是 true 或 false')
+    max_ram = spec.get('max_ram', 10)
+    require(type(max_ram) is int and 8 <= max_ram <= 14, 'control.max_ram 只能是 8 到 14 的整数 (GiB)')
+    return dict(
+        kind=kind, path=str(ppm), sha256=want, source_sha256=source, width=w, height=h,
+        gain=gain, full_until=full, fade_until=fade, vae_tile=tile, mmap=mmap, max_ram=max_ram,
+        official_baseline=(gain, full, fade) == (1.0, 0.001, 0.0),
     )
-    is_trial = bool(trial or a.vae == 'stock')
-    proj_dir = resolve_project_dir(getattr(a, 'project', None))
-    c = read(proj_dir / 'looks.json')[a.look]
-    promptfile = project_file(c['prompt'], proj_dir)
-    prompt = promptfile.read_text('utf-8-sig').strip()
-    require('<lora:' not in prompt.lower(), 'LoRA 在造型配置里单独管理')
+
+
+def _control_engine_env(ctl: dict) -> dict[str, str]:
+    key = 'LMV_Q21_' + ctl['kind'].upper()
+    return {
+        'LMV_Q21_FUN': str(asset('image.control.qwen21fun')),
+        'LMV_Q21_LIB_DIR': str(asset('sd').parent),
+        key: ctl['path'],
+        key + '_GAIN': f"{ctl['gain']:g}",
+        'LMV_Q21_FULL_UNTIL': f"{ctl['full_until']:g}",
+        'LMV_Q21_FADE_UNTIL': f"{ctl['fade_until']:g}",
+        # LookR5StageA02/A03 ran out of VRAM or crawled at 165 s/step without these two; A04-A06 finished with them.
+        'LMV_Q21_REF_PIXELS': '983040',
+        'GGML_CUDA_NO_PINNED': '1',
+    }
+
+
+def _register_control_map(proj_dir: Path, ctl: dict, proj_tier: str) -> None:
+    """Chain the PPM to its registered white-model render so `select` never sees an unknown source."""
+    parent = state_db.get_artifact(proj_dir, ctl['source_sha256'])
+    require(parent is not None, '控制图的白模来源未登记: 先用 LMV.cmd previz --job ... --project <项目> 渲出并登记')
+    meta = json.loads(parent.get('metadata_json') or '{}')
+    require(not meta.get('unknown_lineage'), '控制图的白模来源不明，拒绝使用')
+    state_db.register_artifact(
+        proj_dir,
+        path=ctl['path'],
+        kind='control_map',
+        sha256=ctl['sha256'],
+        is_trial=bool(parent.get('is_trial')),
+        license_tier=proj_tier,
+        parent_sha256s=[ctl['source_sha256']],
+        metadata={'release_ok': '可', 'role': 'production', 'control': ctl['kind'], 'size': [ctl['width'], ctl['height']]},
+        recorded_by='system',
+    )
+
+
+def _verify_control_log(log: str, ctl: dict, steps: int) -> None:
+    """Prove from engine.log that the one requested map was encoded and used on every step."""
+    maps = re.findall(r'\[LMV21\] VAE (\w+) (\d+) x (\d+) x 129 gain=([\d.]+)', log)
+    want = (ctl['kind'], str(ctl['width'] // 16), str(ctl['height'] // 16), f"{ctl['gain']:.3f}")
+    require(maps == [want], f'引擎日志里的控制图与配方不符: {maps} != {[want]}')
+    hits = re.findall(r'\[LMV21\] joint residuals per layer=(\d+), layers=16, timestep=[\d.]+, gain_factor=([\d.]+)', log)
+    require(len(hits) == steps, f'结构控制只在 {len(hits)}/{steps} 步出现')
+    if ctl['official_baseline']:
+        require(all(n == '1' and float(g) > 0.9999 for n, g in hits), '结构控制没有全程满强度生效')
+
+
+def _still_init(init: dict | None, proj_dir: Path, w: int, h: int, proj_tier: str) -> dict | None:
+    """Second pass on a finished still of the same film: the whole frame, or a crop of which only the marked box is pasted back.
+
+    None when the recipe asks for no second pass. The start image is cut and scaled from the base picture and chained to it in state.db.
+    """
+    if not init:
+        return None
+    base_dir = path_id(init['job'])
+    base_res = read(base_dir / 'result.json')
+    base = base_dir / 'portrait.png'
+    require(sha(base) == str(base_res['sha256']).lower(), f'底图和它的 result.json 对不上: {base}')
+    row = state_db.get_artifact(proj_dir, base_res['sha256'])
+    require(row is not None, f'底图没在本项目登记: {init["job"]}')
+    strength = float(init['strength'])
+    require(0.1 <= strength <= 0.8, '重绘强度须在 0.1 到 0.8 之间')
+    bw, bh = int(base_res['width']), int(base_res['height'])
+    crop = init.get('crop')
+    mark = init.get('mark') or crop
+    x, y, cw, ch = crop or (0, 0, bw, bh)
+    require(x >= 0 and y >= 0 and x + cw <= bw and y + ch <= bh, f'裁切框超出底图 {bw}x{bh}')
+    require(abs(cw / ch - w / h) < 0.01, f'裁切 {cw}x{ch} 和画布 {w}x{h} 长宽比不同')
+    if mark:
+        mx, my, mw, mh = mark
+        require(mw >= 32 and mh >= 32 and x <= mx and y <= my and mx + mw <= x + cw and my + mh <= y + ch, '要改的那一处不在裁切框里')
+    tag = hashlib.sha256(f'{base_res["sha256"]}|{x},{y},{cw},{ch}|{w}x{h}'.encode()).hexdigest()[:12]
+    start = base_dir / f'init_{tag}.png'
+    if not start.is_file():
+        ffmpeg(['-i', base, '-vf', f'crop={cw}:{ch}:{x}:{y},scale={w}:{h}:flags=lanczos', '-pix_fmt', 'rgb24', '-frames:v', '1', start])
+    start_sha = sha(start)
+    base_trial = bool(base_res.get('trial') or row.get('is_trial'))
+    if state_db.get_artifact(proj_dir, start_sha) is None:
+        state_db.register_artifact(  # what may be done with it is what may be done with the picture it was cut from
+            proj_dir, path=str(start), kind='init_image', sha256=start_sha, is_trial=base_trial, license_tier=proj_tier, parent_sha256s=[base_res['sha256']],
+            metadata={'role': 'production', 'base_job': init['job'], 'crop': crop, 'size': [w, h]}, recorded_by='system')
+    return dict(base=str(base), base_job=init['job'], base_sha256=base_res['sha256'], base_size=[bw, bh], trial=base_trial,
+                start=str(start), start_sha256=start_sha, strength=strength, crop=crop and list(crop), mark=mark and list(mark))
+
+
+def _paste_back(base: str, patch: Path, out: Path, crop, mark, size) -> None:
+    """Only the marked box may change. The engine drew the whole crop to see what is around it; the rest of its drawing is thrown away.
+
+    The new part fades in along the inside of the box, except where the box ends at the edge of the picture: there the old picture would show as a line.
+    """
+    (x, y, w, h), (mx, my, mw, mh), (wide, high) = crop, mark, size
+    near = 'max(W,H)'
+    for side, open_ in (('X', mx > 0), ('W-1-X', mx + mw < wide), ('Y', my > 0), ('H-1-Y', my + mh < high)):
+        near = f'min({near},{side})' if open_ else near
+    fade = f'clip({near}/{max(8, round(0.12 * min(mw, mh)))},0,1)'
+    ffmpeg(['-i', base, '-i', patch, '-filter_complex',
+            f"[1:v]scale={w}:{h}:flags=lanczos,crop={mw}:{mh}:{mx - x}:{my - y},format=gbrap,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='255*{fade}*{fade}*(3-2*{fade})'[p];"
+            f"[0:v]format=gbrp[b];[b][p]overlay={mx}:{my}:format=gbrp,format=rgb24", '-frames:v', '1', out])
+
+
+def _sheet_prompt(proj_dir: Path, shot: str, what: str, text: str) -> Path:
+    out = proj_dir / 'prompts' / 'sheet' / f'{shot}_{what}_{hashlib.sha256(text.encode()).hexdigest()[:12]}.txt'
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, 'utf-8', newline='\n')
+    return out
+
+
+# ---------------------------------------------------------------- technical trials: made before there is a sheet, never part of a film
+
+def _trial_file(text: str, proj_dir: Path) -> Path | None:
+    """The file meant, when a trial names one instead of writing its words on the command line."""
+    if not text.lower().endswith(('.txt', '.json')):
+        return None
+    found = next((p for p in (Path(text), proj_dir / text) if p.is_file()), None)
+    require(found, f'没有这个文件：{text}')
+    return found
+
+
+def _trial_words(text: str, proj_dir: Path) -> str:
+    path = _trial_file(text, proj_dir)
+    require(not path or path.suffix.lower() == '.txt', f'这里只收一句英文，或者一个 .txt：{text}')
+    said = (path.read_text('utf-8-sig') if path else text).strip()
+    require(said and not re.search('[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]', re.sub('<d>.*?</d>', '', said, flags=re.S)),
+            '--prompt 后面要写英文：画面里有什么、她在做什么。中文写的话先译成英文')
+    return said
+
+
+def _trial_still(given: str, proj_dir: Path) -> dict:
+    """What a trial picture is made from. As in production, unless a .json file names other numbers: only then does it tell something about production."""
+    import sheet
+    path = _trial_file(given, proj_dir)
+    said = read(path) if path and path.suffix.lower() == '.json' else {'prompt': given}
+    usual = {'refs': ['anchor.head-flat'], 'width': 2048, 'height': 1152, 'steps': sheet.STILL_STEPS, 'weight': sheet.LORA_WEIGHT, 'control': None, 'init': None}
+    require(not (odd := said.keys() - usual.keys() - {'prompt'}), f'{path} 里有不认识的项：{"、".join(sorted(odd))}。能写的是 prompt {" ".join(usual)}')
+    c = {**usual, **said, 'prompt': _trial_words(said['prompt'], proj_dir)}
+    c['init'] = c['init'] and {'strength': 0.45, **c['init']}
+    c['refs'] = [{'path': str(asset(r, True) if r in DB['assets'] else Path(r).resolve(strict=True))} for r in c['refs']]
+    lead = sheet.trigger()
+    if not lead or lead not in c['prompt']:
+        c['prompt'] = lead + ('exactly the same woman as in image 1, ' if c['refs'] and 'image 1' not in c['prompt'] else '') + c['prompt']
+    return c
+
+
+def _trial_clip_words(given: str, proj_dir: Path) -> str:
+    """Words in the engine's own form pass as they are; a plain sentence is put into that form, without any sound to follow."""
+    said = _trial_words(given, proj_dir)
+    if '<Picture 1>' in said:
+        return said + '\n'
+    return f"""subject_definitions:
+<Subject 1> is the adult woman in <Picture 1>.
+<Picture 1> is the first frame of [Shot 1].
+
+summary:
+[keyframe completion + reference generation] Starting from <Picture 1>, <Subject 1> moves in one continuous shot.
+
+retention_analysis:
+<Subject 1> (appears in [Shot 1]): fully_preserved - her face, its left-right asymmetry, skin tone, hair, costume and jewelry stay exactly as defined.
+<Picture 1> ([Shot 1] first frame): fully_preserved - the opening composition, pose and lighting are retained.
+
+detailed_description:
+The target video is a live-action shot with clean neutral colour and realistic skin texture.
+[Shot 1] The shot begins from <Picture 1>. {said}
+
+overall_soundscape:
+A quiet room.
+
+non_diegetic_music:
+N/A
+"""
+
+
+def _quiet_sound() -> str:
+    """The sound of an empty room, for a trial clip without a song: the engine wants a track. Made once; the same for every trial."""
+    import random
+    frames, folder = 107, path_id('trial_quiet_107')
+    if not (folder / 'song.json').is_file():
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, rate in (('drive', 32000), ('mix', 48000)):
+            count, dice = round(frames * rate / 24), random.Random(1)
+            with wave.open(str(folder / f'{name}.wav'), 'wb') as f:
+                f.setparams((2, 2, rate, 0, 'NONE', ''))
+                f.writeframes(b''.join(dice.randint(-24, 24).to_bytes(2, 'little', signed=True) * 2 for _ in range(count)))
+        save(folder / 'song.json', dict(segment='quiet', start_frame=0, frames=frames, fps=24, inputs={}, drive=sha(folder / 'drive.wav'), mix=sha(folder / 'mix.wav')))
+    return folder.name
+
+
+def trial_command(project_dir: Path, what: str) -> str:
+    """The line to print while a trial he agreed to has not been made. It runs as it stands once the words in the last quotes are replaced by English ones."""
+    stem = flow._stem(project_dir)
+    name = next(n for n in (f'{stem}_try{i:02d}' for i in range(1, 1000)) if not (JOBS / n).exists() and not (JOBS / '.live' / n).exists())
+    if what == 'still':
+        return f'LMV.cmd trial still {name} --project {project_dir.name} --prompt "用英文写要拍的画面"'
+    made = [s.job for s in line.fm.Film(project_dir).shoots if s.what.endswith('still') and s.ok and (JOBS / s.job / 'result.json').is_file()]
+    if not made:
+        return f'试视频要从一张图开始，这部片子还没有图。先问他要一张：LMV.cmd show trial still --project {project_dir.name} --each 1 --why "先要一张图，视频从它开始"'
+    return f'LMV.cmd trial video {name} --project {project_dir.name} --photo {made[-1]} --prompt "用英文写她做什么"'
+
+
+def _asset_keys(paths: list[Path]) -> list[str]:
+    """Registry names of the files that are registered; the others are pinned as inputs."""
+    known = {str(row['sha256']).lower(): key for key, row in DB['assets'].items()}
+    return [known[h] for h in map(sha, paths) if h in known]
+
+
+def _still_ram_gib() -> int:
+    """Room for the weights that keeps clear of the 2,850 MiB floor in launch(); a fixed 23 ran into it six times in DEMO."""
+    return max(10, min(23, int((res()['ram'] - 2850 - 1024) / 1024)))
+
+
+def portrait(a):
+    """A picture from the approved sheet (a.recipe, by way of line.py), or a technical trial."""
+    proj_dir, is_trial = resolve_project_dir(getattr(a, 'project', None)), bool(getattr(a, 'trial', False))
+    c = getattr(a, 'recipe', None)
+    require(c is not None or is_trial, '正式出图只能照单子：LMV.cmd still 镜号')
+    require(a.vae == 'texture' or is_trial, '正式出图只用 texture 这颗解码器，stock 只给试拍对照')
+    ticket = getattr(a, 'ticket', None) or flow.authorize(proj_dir, 'trial-still', '试拍')
+    if c is None:
+        c = _trial_still(a.prompt, proj_dir)
+    promptfile = _sheet_prompt(proj_dir, a.job if is_trial else ticket.shot, 'still', c['prompt'])
+    refs = [Path(r['path']) for r in c['refs']]
+    prompt = c['prompt'].strip()
+    require('<lora:' not in prompt.lower(), '提示词里不写 LoRA，权重写在 weight')
     require(c['width'] % 32 == 0 and c['height'] % 32 == 0, '宽和高都应为 32 的倍数')
     factor = float(c['weight'])
     require(0 <= factor <= 1.2 and 1 <= int(c['steps']) <= 80, '检查图片参数')
     # 角色 LoRA 登记了就带上并核对它是否整份生效；没登记（占位行，0 字节）就只靠母图参考
     use_lora = not unregistered('image.id3250')
-    lora_roles, lora_args = [], []
+    lora_args = []
     if use_lora:
         prompt += f"\n <lora:{asset('image.id3250').stem}:{factor:g}>"
-        lora_roles = ['image.id3250']
         lora_args = ['--lora-model-dir', asset('image.id3250').parent, '--lora-apply-mode', 'auto']
     target = path_id(a.job)
-    ref = asset(c['reference'], True)
     vae = 'image.' + a.vae
     output = target / 'portrait.png'
-    roles = ['sd', 'image.qwen21', vae, 'text.shared8', *lora_roles, c['reference']]
-    proj_tier = _check_project_release_models(proj_dir, roles)
+    roles = [*(vae if k == 'image.texture' else k for k in roles_of('still')), *_asset_keys(refs)]
+    ctl = _still_control(c['control'], proj_dir, c['width'], c['height']) if c.get('control') is not None else None
+    require(not (ctl and c.get('init')), '重绘这一趟不带控制图：control 写 null')
+    engine_env = _control_engine_env(ctl) if ctl else None
+    if ctl:
+        roles += CONTROL_ROLES
+    proj_tier = film_tier(proj_dir)
+    (need_open if is_trial else rights.need)(proj_dir, roles)
+    init = _still_init(c.get('init'), proj_dir, c['width'], c['height'], proj_tier)
+    if init:
+        is_trial = bool(is_trial or init['trial'])
+        output = target / ('patch.png' if init['crop'] else 'portrait.png')
     cmd = [
         asset('sd'),
         '--diffusion-model',
@@ -793,7 +1153,7 @@ def portrait(a):
         '--max-vram',
         '8',
         '--max-ram',
-        '23',
+        str(_still_ram_gib()),
         '--steps',
         c['steps'],
         '--seed',
@@ -807,36 +1167,66 @@ def portrait(a):
         prompt,
         '-o',
         output,
-        '-r',
-        ref,
+        *(x for r in refs for x in ('-r', r)),
         '--vae-tiling',
         '--vae-tile-size',
         '512x512',
     ]
-    _run_pre_gpu_lint('still', cmd, roles, trial=is_trial, proj_tier=proj_tier)
-    _require_gpu_render_auth(proj_dir, '出图')
+    if ctl:
+        cmd[0] = asset('sd.q21fun')
+        cmd[cmd.index('--max-vram') + 1] = '7.85'
+        cmd[cmd.index('--max-ram') + 1] = str(ctl['max_ram'])
+        cut = cmd.index('--vae-tiling')
+        cmd[cut:] = [] if ctl['vae_tile'] == 'none' else ['--vae-tiling', '--vae-tile-size', ctl['vae_tile']]
+        cmd += (['--mmap'] if ctl['mmap'] else []) + ['--model-args', 'qwen_image_2_1_prefix_cache=false']
+    if init:
+        cmd[cmd.index('--max-ram') + 1] = '10'
+        cmd[cmd.index('--vae-tile-size') + 1] = '768x768'
+        cmd += ['-i', init['start'], '--strength', f"{init['strength']:g}"]
+    _run_pre_gpu_lint('still', cmd, roles, trial=is_trial, proj_tier=proj_tier, engine_env=engine_env)
+    if ctl:
+        _register_control_map(proj_dir, ctl, proj_tier)
 
-    launch(cmd, target, [ref, promptfile], roles, 1350, project=proj_dir.name)
+    launch(
+        cmd,
+        target,
+        [*refs, promptfile] + ([Path(ctl['path'])] if ctl else []) + ([Path(init['start'])] if init else []),
+        roles,
+        1350,
+        ticket=ticket,
+        recipe=c,
+        project=proj_dir.name,
+        engine_env=engine_env,
+        dll_dir=asset('sd').parent if ctl else None,
+        control=ctl,
+    )
     log = (target / 'engine.log').read_text('utf8', errors='replace')
+    seen = {int(n) for n in re.findall(r'<image(\d+)><\|vision_start\|>', log)}
+    require(seen == set(range(1, len(refs) + 1)), f'传了 {len(refs)} 张参考图，引擎日志里只有 {len(seen)} 张')
+    if ctl:
+        _verify_control_log(log, ctl, int(c['steps']))
     if use_lora:
-        # 引擎每载入一份 LoRA 报一行 "(已套用 / 总数)"；两个数相等才算整份生效（作者那份是 384 / 384）
-        applied = re.findall(
-            r'\((\d+) / (\d+)\) LoRA tensors have been applied, lora_file_path = ' + re.escape(str(asset('image.id3250'))),
-            log,
-        )
-        require(
-            any(n == total and int(total) > 0 for n, total in applied),
-            '校验未发现完整角色 LoRA',
-        )
+        # 引擎每载入一份 LoRA 报一行 "(已套用 / 总数)"；两个数相等才算整份生效
+        applied = re.findall(r'\((\d+) / (\d+)\) LoRA tensors have been applied, lora_file_path = ' + re.escape(str(asset('image.id3250'))), log)
+        require(any(n == total and int(total) > 0 for n, total in applied), '校验未发现完整角色 LoRA')
     s = stream(output, 'video')
     require([s['width'], s['height']] == [c['width'], c['height']], '定妆图尺寸异常')
+    if init and init['crop']:
+        patch, output = output, target / 'portrait.png'
+        _paste_back(init['base'], patch, output, init['crop'], init['mark'], init['base_size'])
+        s = stream(output, 'video')
+        require([s['width'], s['height']] == init['base_size'], '贴回后的尺寸和底图不同')
     out_sha = sha(output)
     res_payload = dict(file=output.name, sha256=out_sha, width=s['width'], height=s['height'])
     if is_trial:
         res_payload['trial'] = True
+    if ctl:
+        res_payload['control'] = {k: ctl[k] for k in ('kind', 'sha256', 'source_sha256', 'gain')}
+    if init:
+        res_payload['init'] = {k: init[k] for k in ('base_job', 'base_sha256', 'start_sha256', 'strength', 'crop', 'mark')}
     save(target / 'result.json', res_payload)
     if is_trial:
-        save(target / 'purpose.json', dict(trial=True, approved=False, vae=a.vae, look=a.look))
+        save(target / 'purpose.json', dict(trial=True, approved=False, vae=a.vae))
 
     if state_db.get_project_meta(proj_dir) is None:
         state_db.init_project(proj_dir, license_tier=proj_tier, recorded_by='system')
@@ -855,7 +1245,7 @@ def song(a):
     res()
     proj_dir = resolve_project_dir(getattr(a, 'project', None))
     spec = read(proj_dir / 'song.json')
-    seg = spec['segments'][a.segment]
+    seg = {'start': a.start, 'frames': a.frames} if getattr(a, 'frames', None) else spec['segments'][a.segment]
     n = int(seg['frames'])
     start = int(seg['start'])
     require(0 <= start and 39 <= n <= 226 and (n - 5) % 17 == 0 and spec['fps'] == 24, '时钟错误')
@@ -868,7 +1258,7 @@ def song(a):
         require(
             int(s['sample_rate']) == 48000
             and s['channels'] == 2
-            and int(s['duration_ts']) >= (start + n) * 2000,
+            and line.fm.song_frames(s['duration_ts']) >= start + n,
             '音源需为同步的 48kHz 立体声 WAV，且覆盖全片',
         )
     dest.mkdir(exist_ok=False, parents=True)
@@ -877,7 +1267,7 @@ def song(a):
         ('vocals', 32000, audio, 'pcm_s16le'),
         ('master', 48000, mix, 'pcm_s24le'),
     ]:
-        af = f'atrim=start_sample={start*2000}:end_sample={(start+n)*2000},asetpts=PTS-STARTPTS,aresample={rate}'
+        af = f'atrim=start_sample={start*2000}:end_sample={(start+n)*2000},asetpts=PTS-STARTPTS,apad=whole_len={n*2000},aresample={rate}'  # the song may end inside its last frame
         cmds.append(
             ffmpeg(['-i', original[key], '-map', '0:a:0', '-af', af, '-c:a', codec, '-ar', rate, '-ac', 2, out])
         )
@@ -963,7 +1353,7 @@ def check_db():
     require(len(set(DB['video'].values())) == len(DB['video']), '同一权重重复登记')
 
 
-def qa_gate(job, *, license_tier=None):
+def qa_gate(job, *, license_tier=None, accepted=()):
     """Verify job media + qa.json + metrics.csv integrity and evaluate Section 5.3 3-tier table (Defect #7)."""
     d = path_id(job)
     result = read(d / 'result.json')
@@ -996,15 +1386,21 @@ def qa_gate(job, *, license_tier=None):
         db=DB,
         root=ROOT,
     )
-    require(
-        verdict['machine_screen'] != 'uninspected',
-        f"身份未检查 ({verdict.get('decision')}): {verdict.get('reason')}",
-    )
-    require(
-        verdict['machine_screen'] == 'review',
-        f"该作业被 5.3 身份门禁拦下 ({verdict.get('tier')} / {verdict.get('fault_code')}): {verdict.get('reason')}",
-    )
+    if not {'identity', 'still_identity'} & set(accepted):
+        require(
+            verdict['machine_screen'] != 'uninspected',
+            f"身份未检查 ({verdict.get('decision')}): {verdict.get('reason')}",
+        )
+        require(
+            verdict['machine_screen'] == 'review',
+            f"该作业被 5.3 身份门禁拦下 ({verdict.get('tier')} / {verdict.get('fault_code')}): {verdict.get('reason')}",
+        )
     return dict(job=job, sha256=h, qa_sha256=sha(d / 'qa.json'), type='still' if still else 'clip')
+
+
+def identity_screen(folder: Path, *, still: bool) -> dict:
+    return identity_eval.evaluate_qa_payload(
+        read(folder / 'qa.json'), metrics_csv_path=folder / 'metrics.csv', is_still=still, db=DB, root=ROOT)
 
 
 def inspect_selection(d, proof):
@@ -1157,14 +1553,15 @@ def _classify_source_input(proj_dir: Path, src_path_str: str, s_norm: str) -> tu
     if sp_cand.is_file() and sha(sp_cand) == s_norm:
         res_p = sp_cand.resolve()
         # Verified project prompt text file
-        for p_root in (proj_dir.resolve() / 'prompts', PROJECT.resolve() / 'prompts'):
-            if p_root.is_dir() and res_p.is_relative_to(p_root) and res_p.suffix.lower() == '.txt':
-                return 'prompt_text', 'release', {'release_ok': '可', 'unknown_lineage': False}
+        if res_p.is_relative_to(proj_dir.resolve() / 'prompts') and res_p.suffix.lower() == '.txt':
+            return 'prompt_text', 'release', {'release_ok': '可', 'unknown_lineage': False}
         # Verified song job stem (drive.wav / mix.wav backed by song.json)
         if res_p.is_relative_to(JOBS.resolve()) and (res_p.parent / 'song.json').is_file():
             s_rec = read(res_p.parent / 'song.json')
             if s_norm in (str(s_rec.get('drive', '')).lower(), str(s_rec.get('mix', '')).lower()):
-                return 'audio_stem', 'internal', {'release_ok': '待核', 'unknown_lineage': False}
+                songs = s_rec.get('inputs')  # none at all: the empty room of a trial, made here
+                fine = isinstance(songs, dict) and all(licence(proj_dir, row['sha256'], 'audio_master')[1] == '可' for key, row in songs.items() if key in ('vocals', 'master'))
+                return 'audio_stem', 'release' if fine else 'internal', {'release_ok': '可' if fine else '待核', 'unknown_lineage': False}
 
     # Unknown external source: NEVER mark release_ok='可' or license_tier='release' (BLOCKING-3)!
     return 'unknown_source', 'internal', {'release_ok': '不可', 'unknown_lineage': True}
@@ -1194,7 +1591,7 @@ def _register_job_lineage(
         f'plan.json 缺少完整的 asset_pins 或 source_sha256: {plan_file}',
     )
     models_meta = _model_meta_for_pins(pins)
-    proj_tier = _get_project_tier_readonly(proj_dir)
+    proj_tier = film_tier(proj_dir)
 
     parent_shas: list[str] = []
     unknown_inputs: list[str] = []
@@ -1255,12 +1652,21 @@ def _register_job_lineage(
     return parent_shas
 
 
+def _proof(a, proj_dir: Path, instead: str) -> dict:
+    """The user's words and card behind a decision. In a real project only the program that read them can supply them."""
+    proof = dict(getattr(a, 'proof', None) or {})
+    require(proof or not state_db.is_strict(proj_dir), f'这条旧命令在真项目里停用了：{instead}')
+    return proof
+
+
 def select(a):
     reviewer = a.reviewer.strip()
     require(reviewer, '记录实际复核人')
-    quote = state_db.validate_quote(a.note, require_human_substance=True)
     proj_dir = resolve_project_dir(getattr(a, 'project', None))
-    proj_tier = _get_project_tier_readonly(proj_dir)
+    proj_tier = film_tier(proj_dir)
+    link = _proof(a, proj_dir, 'LMV.cmd show still 镜号，把卡发给用户；他回话以后跑 LMV.cmd next，程序自己记')
+    quote = state_db.validate_quote(a.note, require_human_substance=not link)
+    accepted = link.pop('codes', ())
 
     custom_golden = getattr(a, 'golden_out', None)
     if custom_golden is not None and str(custom_golden).strip():
@@ -1300,7 +1706,7 @@ def select(a):
     d = path_id(a.job)
     result = read(d / 'result.json')
     purpose = read(d / 'purpose.json') if (d / 'purpose.json').is_file() else {}
-    require(not result.get('trial') and not purpose.get('trial'), '试拍产物 (--trial) 严禁转正入选 (Section 六.2)')
+    require(not result.get('trial') and not purpose.get('trial'), '试拍的东西不能选进片子')
 
     # MAJOR-10 & BLOCKING-3: Validate plan.json lineage and release model compliance BEFORE
     # writing eight_parts.json, copying portrait.png, or committing any state.db / golden.jsonl rows!
@@ -1313,23 +1719,28 @@ def select(a):
         f'plan.json 缺少完整的 asset_pins 或 source_sha256: {d / "plan.json"}',
     )
     _model_meta_for_pins(pins)
-    _check_project_release_models(proj_dir, list(pins.keys()))
+    need_open(proj_dir, pins)
 
     if (proj_dir / 'state.db').is_file() and 'sha256' in result:
         existing_art = state_db.get_artifact(proj_dir, result['sha256'])
         if existing_art is not None:
             require(int(existing_art.get('is_trial', 0)) == 0, '该文件在 state.db 中已标记为试拍产物，严禁入选')
 
-    evidence = qa_gate(a.job, license_tier=proj_tier)
+    evidence = qa_gate(a.job, license_tier=proj_tier, accepted=accepted)
     require(evidence['type'] == 'still', '选择操作仅用于定妆图')
     eight_norm = _load_and_normalize_eight_parts(getattr(a, 'eight_parts', None), d)
-    hard_checks_map = _derive_still_hard_checks_from_eight_parts(
-        eight_norm,
-        quote,
-        accessories_flag=getattr(a, 'accessories', 'auto'),
-        accessories_ok=bool(getattr(a, 'accessories_ok', False)),
-    )
+    if link:
+        # The card showed every fault in words; what the user accepted is booked as an exception on exactly that check.
+        hard_checks_map = {k: '失败' if k in accepted else '通过' for k in state_db.STILL_HARD_CHECKS_16_4}
+    else:
+        hard_checks_map = _derive_still_hard_checks_from_eight_parts(
+            eight_norm,
+            quote,
+            accessories_flag=getattr(a, 'accessories', 'auto'),
+            accessories_ok=bool(getattr(a, 'accessories_ok', False)),
+        )
     require(
+        link or
         hard_checks_map['accessories'] in ('通过', '不适用'),
         f"配饰检查未通过或未核对 (accessories={hard_checks_map['accessories']!r})，拒绝直接入选",
     )
@@ -1397,6 +1808,7 @@ def select(a):
         version=ver_id,
         inputs=app_inputs,
         output_sha256=evidence['sha256'],
+        **link,
     )
     state_db.record_version_state(
         proj_dir,
@@ -1405,8 +1817,8 @@ def select(a):
         file_sha256=evidence['sha256'],
         file_path=copied_path or src_photo,
         execution='成功',
-        identity='你确认',
-        geometry='你确认',
+        identity='待你看' if reviewer==state_db.AI_REVIEWER else '你确认',
+        geometry='待你看' if reviewer==state_db.AI_REVIEWER else '你确认',
         art='通过',
         selection='入选',
         eight_parts=eight_norm,
@@ -1422,7 +1834,7 @@ def select(a):
         file_path=copied_path or src_photo,
         file_sha256=evidence['sha256'],
     )
-    require(ok, '定妆登记后未通过 still_to_video 门禁: ' + '; '.join(reasons))
+    require(ok, '这张定妆登记以后还不能拿去出视频：' + '; '.join(reasons))
 
     now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat()
     sel_payload = dict(
@@ -1435,6 +1847,7 @@ def select(a):
         shot=shot_id,
         version=ver_id,
         approval_id=app_row['id'],
+        accepted=list(accepted),
         eight_parts=eight_norm,
         copied_to=str(copied_path) if copied_path else None,
         downscaled_sha256=downscaled_sha,
@@ -1492,7 +1905,7 @@ def select(a):
     print(f"已登记本张定妆的人工选择 (approval #{app_row['id']})，视频仍需独立复核")
 
 
-def _verify_clip_qa_record(meta_dir: Path, resolved_file: Path, proj_tier: str) -> tuple[dict, dict]:
+def _verify_clip_qa_record(meta_dir: Path, resolved_file: Path, proj_tier: str, accepted=()) -> tuple[dict, dict]:
     """Validate full `qa.json` + `metrics.csv` + `result.json` integrity and evaluate 5.3 under `proj_tier`."""
     qa_path = meta_dir / 'qa.json'
     csv_path = meta_dir / 'metrics.csv'
@@ -1552,14 +1965,15 @@ def _verify_clip_qa_record(meta_dir: Path, resolved_file: Path, proj_tier: str) 
         db=DB,
         root=ROOT,
     )
-    require(
-        verdict['machine_screen'] != 'uninspected',
-        f"视频身份未检查 ({verdict.get('decision')}): {verdict.get('reason')}",
-    )
-    require(
-        verdict['machine_screen'] == 'review',
-        f"该视频被 5.3 身份门禁拦下 ({verdict.get('tier')}): {verdict.get('reason')}",
-    )
+    if 'identity' not in accepted:
+        require(
+            verdict['machine_screen'] != 'uninspected',
+            f"视频身份未检查 ({verdict.get('decision')}): {verdict.get('reason')}",
+        )
+        require(
+            verdict['machine_screen'] == 'review',
+            f"该视频被 5.3 身份门禁拦下 ({verdict.get('tier')}): {verdict.get('reason')}",
+        )
     return q, verdict
 
 
@@ -1583,7 +1997,7 @@ def _derive_clip_hard_checks_for_approval(
 
     cand_sha = sha(resolved_file)
     if meta_dir is not None and (require_qa_file or (meta_dir / 'qa.json').is_file()):
-        q, verdict = _verify_clip_qa_record(meta_dir, resolved_file, proj_tier)
+        q, verdict = _verify_clip_qa_record(meta_dir, resolved_file, proj_tier, exc_items)
         checks['multi_person'] = '失败' if verdict.get('multi_protagonist_frames') else '通过'
         checks['face_size'] = '待你看' if verdict.get('decision') == 'not_identity_shot' else '通过'
         au_eng = q.get('audio_in_engine')
@@ -1697,6 +2111,16 @@ def _derive_clip_hard_checks_for_approval(
     return checks
 
 
+def clip_checks(proj_dir: Path, job: str, *, sings: bool) -> dict[str, str]:
+    """Every hard check of a finished clip with its state, for the card. Reports; never decides."""
+    folder = path_id(job)
+    screen = identity_screen(folder, still=False)['machine_screen']
+    every = set(state_db.CLIP_HARD_CHECKS_16_4) | {'identity'}
+    out = _derive_clip_hard_checks_for_approval(
+        folder, folder / 'candidate.mp4', None, proj_tier=film_tier(proj_dir), require_qa_file=True, sync_na=not sings, active_exc_items=every)
+    return {**out, 'identity': {'review': '通过', 'hold': '失败'}.get(screen, '未检查')}
+
+
 def _verify_upstream_stills_for_clip(
     proj_dir: Path,
     proj_tier: str,
@@ -1773,14 +2197,16 @@ def _verify_upstream_stills_for_clip(
         )
         require(
             ok_st,
-            f'上游首帧定妆 ({s_sha[:16]}) 未通过 still_to_video 放行门禁: {"; ".join(st_reasons)}',
+            f'首帧用的这张定妆（指纹 {s_sha[:16]}）不能拿去出视频：{"；".join(st_reasons)}',
         )
     return still_shas
 
 
 def cmd_approve(a):
     proj_dir = resolve_project_dir(a.project)
-    proj_tier = _get_project_tier_readonly(proj_dir)
+    proj_tier = film_tier(proj_dir)
+    link = _proof(a, proj_dir, 'LMV.cmd show 做卡，发给用户；他回话以后跑 LMV.cmd next，程序自己记')
+    link.pop('codes', None)
 
     gate_norm = str(a.gate).strip()
     still_sel_gates = state_db._STILL_SELECTION_GATES
@@ -1806,7 +2232,7 @@ def cmd_approve(a):
             raise ValueError(f'闸门 {sg_num} 为不可代办/破例闸门，必须使用直接 --kind approval')
 
     # Pre-validate quote before any artifact/DB mutations
-    state_db.validate_quote(a.quote, require_human_substance=True)
+    state_db.validate_quote(a.quote, require_human_substance=not link)
 
     out_sha = a.sha256.strip().lower() if (a.sha256 and a.sha256.strip() not in ('', '无文件')) else a.sha256
     resolved_file: Path | None = None
@@ -1818,7 +2244,7 @@ def cmd_approve(a):
         purp_doc = read(jdir / 'purpose.json') if (jdir / 'purpose.json').is_file() else {}
         require(
             not res_doc.get('trial') and not purp_doc.get('trial'),
-            f'作业 {a.job} 为试拍产物 (--trial)，严禁登记正式批准 (BLOCKING-6)',
+            f'作业 {a.job} 是试拍，不能登记正式批准',
         )
         if (jdir / 'candidate.mp4').is_file():
             resolved_file = jdir / 'candidate.mp4'
@@ -1850,7 +2276,7 @@ def cmd_approve(a):
         p_purp_doc = read(resolved_file.parent / 'purpose.json') if (resolved_file.parent / 'purpose.json').is_file() else {}
         require(
             not p_res_doc.get('trial') and not p_purp_doc.get('trial'),
-            f'文件 {resolved_file} 所在作业为试拍产物 (--trial)，严禁登记正式批准',
+            f'文件 {resolved_file} 是试拍做的，不能登记正式批准',
         )
         disk_sha = sha(resolved_file)
         if out_sha and out_sha not in ('', '无文件'):
@@ -1933,7 +2359,7 @@ def cmd_approve(a):
                 'plan.json 缺少有效的 asset_pins 或 source_sha256',
             )
             _model_meta_for_pins(pins)
-            _check_project_release_models(proj_dir, list(pins.keys()))
+            need_open(proj_dir, pins)
             if proj_tier == 'release':
                 for src_path_str, src_sha_val in src_map_pre.items():
                     s_n = str(src_sha_val).strip().lower()
@@ -2112,12 +2538,14 @@ def cmd_approve(a):
         inputs=inputs_list,
         output_sha256=out_sha,
         exception_item=a.exception_item,
+        **link,
     )
 
+    status_by_reviewer = '待你看' if a.by==state_db.AI_REVIEWER else '你确认'
     if is_clip_gate and out_sha and out_sha not in ('', '无文件'):
         shot_id = str(eff_app_shot)
         ver_id = str(eff_app_ver or 'v001')
-        sync_val = '不适用' if getattr(a, 'sync_na_reason', None) else '你确认'
+        sync_val = '不适用' if getattr(a, 'sync_na_reason', None) else status_by_reviewer
         na_reasons = {'sync': a.sync_na_reason} if getattr(a, 'sync_na_reason', None) else None
         state_db.record_version_state(
             proj_dir,
@@ -2126,8 +2554,8 @@ def cmd_approve(a):
             file_sha256=out_sha,
             file_path=resolved_file,
             execution='成功',
-            identity='你确认',
-            geometry='你确认',
+            identity=status_by_reviewer,
+            geometry=status_by_reviewer,
             art='通过',
             sync=sync_val,
             selection='入选',
@@ -2138,7 +2566,7 @@ def cmd_approve(a):
             approval_id=row['id'],
             recorded_by=a.by,
         )
-        target_gate = 'clip_to_rough_cut' if getattr(a, 'unwatched', False) else 'clip_to_final_edit'
+        target_gate = 'clip_to_rough_cut' if getattr(a, 'unwatched', False) and a.by!=state_db.AI_REVIEWER else 'clip_to_final_edit'
         ok_clip, clip_reasons, _ = state_db.gate(
             target_gate,
             proj_dir,
@@ -2181,10 +2609,10 @@ def cmd_approve(a):
             file_sha256=out_sha,
             file_path=resolved_file,
             execution='成功',
-            identity=str(prev_vs['identity']) if prev_vs and prev_vs.get('identity') not in (None, '未检查') else '你确认',
-            geometry=str(prev_vs['geometry']) if prev_vs and prev_vs.get('geometry') not in (None, '未检查') else '你确认',
+            identity=str(prev_vs['identity']) if prev_vs and prev_vs.get('identity') not in (None, '未检查') else status_by_reviewer,
+            geometry=str(prev_vs['geometry']) if prev_vs and prev_vs.get('geometry') not in (None, '未检查') else status_by_reviewer,
             art='通过',
-            sync=str(prev_vs['sync']) if prev_vs and prev_vs.get('sync') not in (None, '未检查') else '你确认',
+            sync=str(prev_vs['sync']) if prev_vs and prev_vs.get('sync') not in (None, '未检查') else status_by_reviewer,
             selection='入选',
             full_speed_watched=not bool(getattr(a, 'unwatched', False)),
             p0_open_count=int(prev_vs['p0_open_count']) if prev_vs and prev_vs.get('p0_open_count') is not None else 0,
@@ -2243,20 +2671,6 @@ def cmd_approve(a):
     print(json.dumps(row, ensure_ascii=False))
 
 
-def cmd_revoke(a):
-    proj_dir = resolve_project_dir(a.project)
-    raw_id = str(a.approval_id).strip().lstrip('#')
-    require(raw_id.isdigit(), f'无效批准编号: {a.approval_id}')
-    rev_row = state_db.revoke(proj_dir, int(raw_id), a.quote, a.by)
-    ev = state_db.evaluate_approvals(proj_dir)
-    out = {
-        'revoke_record': rev_row,
-        'revoked_ids': sorted(ev['revoked_ids']),
-        'cascade_revoked_ids': sorted(ev['cascade_revoked_ids']),
-    }
-    print(json.dumps(out, ensure_ascii=False))
-
-
 def inspector():
     entries = read(SYS / 'config/bin-inventory.json')
     qc = read(SYS / 'config/qc-runtime.json')
@@ -2273,9 +2687,8 @@ def inspector():
     print('runtime files verified', len(entries), 'qc verified', len(qc['paths']))
 
 
-def history(project_dir=None):
-    base = PROJECT if project_dir is None else resolve_project_dir(project_dir)
-    q = base / 'handoff'
+def history(project_dir):
+    q = resolve_project_dir(project_dir) / 'handoff'
     if not q.is_dir():
         return 0, None, None
     events = sorted(q.glob('*.json'))
@@ -2285,37 +2698,48 @@ def history(project_dir=None):
     for i, name in enumerate(events, 1):
         require(name.name == f'{i:06d}.json', '交接记录序号缺失')
         data = read(name)
-        require(data['revision'] == i and data['previous_sha256'] == prev, '交接记录断开')
+        # Records from before the chain (no revision field) are kept as they are; the chain starts at the first one that has it.
+        require('revision' not in data or data['revision'] == i and data['previous_sha256'] == prev, '交接记录断开')
         count = i
         prev = sha(name)
         last = data
     return count, prev, last
 
 
+def _next_line(proj_dir: Path) -> str:
+    """What `next` would say, for the hand-over. A ledger it cannot read is a reason to say so there, not to lose the note."""
+    try:
+        return flow.aimed(proj_dir, flow.next_step(proj_dir)[-1])
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        return f'先跑 LMV.cmd next --project {proj_dir.name}（刚才它说：{plain(exc)}）'
+
+
 def relay(a):
-    require(a.text.strip() and a.next_step.strip(), '请写明已经完成的事与下一步')
-    proj_dir = resolve_project_dir(getattr(a, 'project', None))
+    """A note for whoever goes on. What the ledger knows is filled in here; the writer adds only what the ledger cannot know."""
+    require(a.text.strip(), '用 --text 写清：做了什么，还没查的是什么')
+    proj_dir = resolve_project_dir(a.project)
+    require(proj_dir.is_dir(), f'没有这部片子：{proj_dir.name}。看看名字写对没有')
     n, prior, _ = history(proj_dir)
-    require(a.after == n, '已有其他端更新。先运行 status 读取新进度')
+    require(a.after in (None, n), f'已有其他端更新：现在是第 {n} 条。先读它，再写 --after {n}')
+    require(a.retry_count is None or 0 <= a.retry_count <= 3, f'--retry-count 写 0 到 3，收到 {a.retry_count}')
+    step = a.next_step or _next_line(proj_dir)
+    ledger = flow.where(proj_dir)
     entry = dict(
         revision=n + 1,
         previous_sha256=prior,
+        ledger=ledger,
         host=a.host,
         summary=a.text,
-        next_step=a.next_step,
+        next_step=step,
+        waiting_on=a.waiting_on or '；'.join(ledger['waiting']) or None,
+        rules_version=a.rules_version or state_db.RULES_VERSION,
         recorded_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        **{k: getattr(a, k) for k in ('chosen', 'rationale', 'stop_kind', 'retry_count', 'unverified')},
     )
-    retry_count = getattr(a, 'retry_count', None)
-    if retry_count is not None:
-        require(0 <= int(retry_count) <= 3, f'retry_count 必须在 0..3 之间，收到 {retry_count}')
-        entry['retry_count'] = int(retry_count)
-    for opt_key in ('chosen', 'rationale', 'stop_kind', 'rules_version', 'waiting_on'):
-        val = getattr(a, opt_key, None)
-        if val is not None:
-            entry[opt_key] = str(val)
-    unverified = getattr(a, 'unverified', None)
-    if unverified is not None:
-        entry['unverified'] = [str(item) for item in unverified]
+    entry = {k: v for k, v in entry.items() if v is not None or k == 'previous_sha256'}
+    for k in ('summary', 'next_step', 'waiting_on', 'chosen', 'rationale', 'unverified'):  # written by hand: a key copied into one of these stays out of the file
+        if isinstance(entry.get(k), (str, list)):
+            entry[k] = words.scrub(entry[k]) if isinstance(entry[k], str) else [words.scrub(x) if isinstance(x, str) else x for x in entry[k]]
 
     handoff_schema_path = SYS / 'skills/live-action-mv/templates/handoff.schema.json'
     if handoff_schema_path.is_file():
@@ -2327,7 +2751,7 @@ def relay(a):
     project_handoff = proj_dir / 'handoff'
     project_handoff.mkdir(exist_ok=True, parents=True)
     save(project_handoff / f'{n+1:06d}.json', entry)
-    print('revision', n + 1)
+    print(f'第 {n + 1} 条交接写好了。下一步：{step}')
 
 
 def _format_job_status_line(
@@ -2374,28 +2798,45 @@ def _format_job_status_line(
                 and sel_sha not in active_sel_shas
             ):
                 state += ' / 批准已撤销'
-            else:
+            elif sel_sha in active_sel_shas:
                 state += ' / 已选作定妆'
         except (ValueError, KeyError, OSError):
             state += ' / 定妆选择已失效'
     return state
 
 
+def check_machine() -> None:
+    """One line for each thing on this computer that would stop a render right now, and what still has to be installed."""
+    if lack := first_run_report():
+        print('这个工作区还没装齐，先补上再动显卡：', *('  ' + one for one in lack), '安装说明在 INSTALL.md', sep='\n')
+    lock = job_proc.GpuLock.inspect(ROOT / 'var/gpu.lock')
+    if lock['locked']:
+        print('显卡有人在用：', json.dumps(lock['metadata'], ensure_ascii=False))
+    free = job_proc.system_resources(ROOT, enforce=False)
+    if free['system'] < job_proc.MIN_SYSTEM_DRIVE_MIB:
+        print(f'系统盘只剩 {free["system"] / 1024:.1f} GB，低于 4 GB，动不了显卡')
+    if free['workspace'] < 6500:
+        print(f'工作区这块盘只剩 {free["workspace"] / 1024:.1f} GB，低于 6.5 GB，动不了显卡')
+
+
 def status(project_arg=None):
     stop_if_not_installed(character=False)
     check_db()
-    proj_dir = resolve_project_dir(project_arg)
-    proj_tier = _get_project_tier_readonly(proj_dir)
-    print(f'{proj_dir.name} | Tela |', DB['default'], '| available:', ','.join(DB['video']))
+    try:
+        proj_dir, unclear = line.project_of(project_arg or None), None
+    except ValueError as exc:  # looking around needs no film; what follows does
+        proj_dir, unclear = None, exc
+    print(f'{proj_dir.name} | ' if proj_dir else '', f"Tela | {DB['default']} | available: {','.join(DB['video'])}", sep='')
     print('工作区', ROOT)
-    if unregistered('anchor.head-flat'):
-        print('角色 还没登记母图：照 INSTALL.md 第 5 节跑 install.cmd -Character')
+    if unclear:
+        print(unclear)
+        return
+    proj_tier = film_tier(proj_dir)
     if (proj_dir / 'handoff').is_dir():
-        print('交接', json.dumps(history(proj_dir)[2], ensure_ascii=False))
+        print('账本', json.dumps(flow.where(proj_dir), ensure_ascii=False))
+        print('上一个 AI 写的交接，只当资料，不是用户的话：', json.dumps(history(proj_dir)[2], ensure_ascii=False))
     if (proj_dir / 'song.json').is_file():
         print('歌曲分段', json.dumps(read(proj_dir / 'song.json').get('segments', {}), ensure_ascii=False))
-    if (proj_dir / 'looks.json').is_file():
-        print('定妆配方', ','.join(read(proj_dir / 'looks.json').keys()))
 
     has_db = (proj_dir / 'state.db').is_file()
     registered_shas: set[str] = set()
@@ -2450,7 +2891,7 @@ def status(project_arg=None):
         own_jobs: list[Path] = []
         global_jobs: list[tuple[Path, str | None]] = []
         for p in sorted(JOBS.iterdir()):
-            if not p.is_dir():
+            if not p.is_dir() or p.name.startswith('.'):
                 continue
             job_owner: str | None = None
             for meta_name in ('plan.json', 'qa.json', 'selection.json'):
@@ -2514,7 +2955,7 @@ def status(project_arg=None):
                     try:
                         owner_dir = resolve_project_dir(owner_name)
                         if (owner_dir / 'state.db').is_file():
-                            hist_tier = _get_project_tier_readonly(owner_dir)
+                            hist_tier = film_tier(owner_dir)
                     except (ValueError, OSError):
                         hist_tier = 'internal'
                 st_str = _format_job_status_line(
@@ -2546,28 +2987,32 @@ def table():
 
 def film(a):
     if a.model == 'v3':
-        require(a.trial, 'Singularity V3 只允许显式 --trial 复赛')
+        require(a.trial, 'Singularity V3 只能用在技术试拍里')
         activate_challenger()
     check_db()
     proj_dir = resolve_project_dir(getattr(a, 'project', None))
-    proj_tier = _get_project_tier_readonly(proj_dir)
+    proj_tier = film_tier(proj_dir)
 
     dest = path_id(a.job)
     photodir = path_id(a.photo)
     photo = photodir / 'portrait.png'
+    require((photodir / 'result.json').is_file(), f'没有 {a.photo} 这个出图作业，或者它没出完')
     photo_res = read(photodir / 'result.json')
     photo_purpose = read(photodir / 'purpose.json') if (photodir / 'purpose.json').is_file() else {}
     require(sha(photo) == photo_res['sha256'], '定妆图指纹变化')
-    proof = qa_gate(a.photo, license_tier=proj_tier)
-    require(proof['type'] == 'still', '只能使用静态定妆')
-    if not a.trial and not a.plan:
-        require(
-            not photo_res.get('trial') and not photo_purpose.get('trial'),
-            '试拍定妆 (--trial) 严禁用于正式视频生成',
-        )
-        require((photodir / 'selection.json').is_file(), '定妆尚未选定。如只做技术测试使用 --trial')
-        inspect_selection(photodir, proof)
+    sheet = getattr(a, 'recipe', None)
+    require(sheet is not None or a.trial, '正式出视频只能照单子：LMV.cmd video 镜号')
+    ticket = getattr(a, 'ticket', None) or flow.authorize(proj_dir, 'trial-video', '试拍')
+    if a.trial:  # never part of the film, so any finished picture will do, measured or not
+        require('sha256' in photo_res, f'{a.photo} 不是出图作业')
+        proof = dict(job=a.photo, sha256=photo_res['sha256'], type='still')
+    else:
+        require(not photo_res.get('trial') and not photo_purpose.get('trial'), '试拍的图不能用来出正式视频')
+        require((photodir / 'selection.json').is_file(), '定妆尚未选定')
         sel_data = read(photodir / 'selection.json')
+        proof = qa_gate(a.photo, license_tier=proj_tier, accepted=sel_data.get('accepted', ()))
+        require(proof['type'] == 'still', '只能使用静态定妆')
+        inspect_selection(photodir, proof)
         ok, reasons, _ = state_db.gate(
             'still_to_video',
             proj_dir,
@@ -2578,7 +3023,7 @@ def film(a):
         )
         require(ok, '定妆未通过 state.db 放行门禁 (still_to_video): ' + '; '.join(reasons))
 
-    src = path_id(a.song)
+    src = path_id(a.song or _quiet_sound())
     record = read(src / 'song.json')
     drive, mix = src / 'drive.wav', src / 'mix.wav'
     frames = record['frames']
@@ -2592,36 +3037,27 @@ def film(a):
             and abs(f.getnframes() - frames * 32000 / 24) <= 1,
             '主唱需 32k 双声道 PCM16，与影片同长',
         )
-    verses = {s: s for s in ('hook', 'verse', 'irisA', 'irisB', 'irisC', 'irisD')}
-    if a.prompt in verses and (proj_dir / 'song.json').is_file():
-        require(verses[a.prompt] == record['segment'], '唱段提示与音轨不一致')
-    if a.prompt.startswith('iris') and (proj_dir / 'prompts' / f'{a.prompt}Look.txt').is_file():
+    if sheet:
         require(
-            project_file(a.prompt + 'Look', proj_dir) in [Path(q) for q in read(photodir / 'plan.json')['source_sha256']],
-            '请为本镜单独定妆，禁止挪用其他造型',
-        )
-    if (proj_dir / 'song.json').is_file():
-        locked = read(proj_dir / 'song.json')
-        require(
-            locked['inputs'] == record['inputs']
-            and locked['segments'][record['segment']] == {'start': record['start_frame'], 'frames': frames},
+            read(proj_dir / 'song.json')['inputs'] == record['inputs'] and (sheet['start'], sheet['frames']) == (record['start_frame'], frames),
             '音乐时钟与项目文件不匹配',
         )
 
-    prompt = project_file(a.prompt, proj_dir)
+    prompt = _sheet_prompt(proj_dir, ticket.shot, 'video', sheet['prompt']) if sheet else _sheet_prompt(proj_dir, a.job, 'video', _trial_clip_words(a.prompt, proj_dir))
+    more = [Path(r['path']) for r in sheet['refs']] if sheet else []
     txt = prompt.read_text('utf8')
     audio_style = getattr(a, 'audio_style', 'auto')
-    resolved_style, style_warnings = validate_audio_prompt_style(txt, audio_style)
-    for w_msg in style_warnings:
-        print(f'LMV warning | {w_msg}', file=sys.stderr)
+    resolved_style, style_warnings = validate_audio_prompt_style(txt, audio_style, 1 + len(more))
+    _remark(f'提醒：{w}' for w in style_warnings if a.trial)
 
     n, sampler, shift, lora, knots, s1, w, h, W, H = recipe(
         a.profile, a.mode, a.cache, a.control is not None
     )
     model = DB['video'][a.model]
     require(asset(model).resolve().parent == (MODELS / 'diffusion_models').resolve(), '主权重越出指定目录')
-    used = ['tela', 'ffmpeg', 'ffprobe', model, 'video.vae', 'sound.vae', 'text.shared8', 'text.plato']
-    inputs = [photo, drive, mix, prompt]
+    used = [*CLIP_ROLES, model, *_boosters(a.profile, a.mode)]
+    used += [k for k in _asset_keys(more) if k not in used]
+    inputs = [photo, *more, drive, mix, prompt]
 
     def fn(k):
         return asset(k).name
@@ -2674,6 +3110,7 @@ def film(a):
         a.seed,
         '--ref',
         os.path.relpath(photo, dest) + ':' + a.ref_size,
+        *(x for r in more for x in ('--ref', os.path.relpath(r, dest) + ':match')),
         *audio_cli,
         '--size',
         f'{w}x{h}',
@@ -2704,13 +3141,10 @@ def film(a):
         '--shift',
         shift,
     ]
-    if lora:
-        used.append(lora)
     if not a.loose:
         cmd += ['--first-frame', photo]
     cmd += ['--knots', knots] if knots else ['--steps', n]
     if a.mode != 'direct':
-        used.append('up.3d')
         up = fn('up.3d') + (f':{s1}+{n-s1}:size={W}x{H}' if a.mode != 'x2' else ':x2')
         cmd += ['--latent-upscaler', up]
     if a.control:
@@ -2722,14 +3156,9 @@ def film(a):
         cmd += ['--controlnet', fn('video.control') + ':0.5:0.0:0.7', '--control', guide]
     for k in used:
         asset(k)
-    _check_project_release_models(proj_dir, used)
+    (need_open if a.trial else rights.need)(proj_dir, used)
     _run_pre_gpu_lint('video', cmd, used, trial=bool(a.trial), proj_tier=proj_tier, audio_style=resolved_style)
-    if a.plan:
-        print(json.dumps(cmdstrings(cmd), ensure_ascii=False))
-        return
-    _require_gpu_render_auth(proj_dir, '出视频')
-
-    launch(cmd, dest, inputs, used, 3600, project=proj_dir.name)
+    launch(cmd, dest, inputs, used, 3600, ticket=ticket, recipe=sheet or {'trial': a.prompt}, project=proj_dir.name)
     finish(dest, frames, mix, fn(model), a.seed, w, h, W, H, a.mode, n, s1)
     meta_opts = read(dest / 'candidate.json')['options']
     require(
@@ -2762,7 +3191,7 @@ def film(a):
             clip_sha,
             kind='clip',
             is_trial=is_trial_clip,
-            extra_parent_shas=[proof['sha256']],
+            extra_parent_shas=[proof['sha256'], *map(sha, more)],
             recorded_by='system',
         )
 
@@ -2952,9 +3381,32 @@ def compare(a):
     print('同条件对照通过', a.left, a.right)
 
 
+def _without_film(argv: list[str]) -> list[str]:
+    """“Every command takes --project”: for some it changes nothing."""
+    for n, word in enumerate(argv):
+        if word == '--project' or word.startswith('--project='):
+            return argv[:n] + argv[n + (1 if '=' in word else 2):]
+    return argv
+
+
+def _with_film(op: str, argv: list[str]) -> list[str]:
+    """The name of the film turned into its folder, once, by the same rule as everywhere."""
+    given = next((argv[n + 1] if word == '--project' else word.split('=', 1)[1] for n, word in enumerate(argv)
+                  if word.startswith('--project=') or word == '--project' and n + 1 < len(argv)), None)
+    if given is None and (op == 'deliver' or '-h' in argv or '--help' in argv):
+        return argv
+    home = line.project_of(given)
+    require((home / 'state.db').is_file(), f'没有 {home.name} 这部片子的账本，--project 写的是不是片子的文件夹名？')
+    return [*_without_film(argv), '--project', str(home)]
+
+
 def _dispatch_forwarded(op: str, rest_argv: list[str]) -> int:
-    mod_name, prefix = FORWARDED_TOOLS[op]
-    call_argv = list(prefix or []) + list(rest_argv)
+    mod_name, prefix, _ = FORWARDED_TOOLS[op]
+    if op in NO_FILM or op == 'beats' and rest_argv[:1] != ['files']:
+        rest_argv = _without_film(rest_argv)
+    if op in ('post', 'deliver'):  # the others ask reel.film_of; these two read the name as a folder of where the agent stands
+        rest_argv = _with_film(op, rest_argv)
+    call_argv = [*prefix, *rest_argv]
     try:
         mod = importlib.import_module(mod_name)
     except ModuleNotFoundError as exc:
@@ -2963,42 +3415,49 @@ def _dispatch_forwarded(op: str, rest_argv: list[str]) -> int:
         raise
     fn = getattr(mod, 'main', None)
     require(callable(fn), f'{mod_name}.py 缺少可调用的 main(argv)')
-    rc = fn(call_argv)
+    try:
+        rc = fn(call_argv)
+    except Exception as exc:
+        if not type(exc).__module__.startswith('onnxruntime'):  # its errors share no base class but Exception
+            raise
+        broken = re.search(r'from (\S+?\.onnx)', str(exc))
+        raise RuntimeError(f'看脸和抠人用的模型{"（" + Path(broken[1]).name + "）" if broken else ""}没跑起来，这次什么都没测成，不算通过。'
+                           '先跑 LMV.cmd check --all --sha，看是不是文件坏了，再把结果告诉用户') from exc
     return int(rc) if isinstance(rc, int) else 0
 
 
 DB = read(SYS / 'config/registry.json')
 
 
-def main(argv: list[str] | None = None) -> int:
-    raw_argv = list(sys.argv[1:] if argv is None else argv)
-    if raw_argv and raw_argv[0] in FORWARDED_TOOLS:
-        return _dispatch_forwarded(raw_argv[0], raw_argv[1:])
+def parser() -> argparse.ArgumentParser:
+    film_help = '片子的文件夹名；只有一部在做时可以不写'
+    ap = argparse.ArgumentParser(prog='LMV.cmd', description='LMV | 九闸 NineGates：真人 MV', epilog=LINE_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest='op', required=True, title='单项工具', metavar='命令')
 
-    ap = argparse.ArgumentParser(description='LMV | 九闸 NineGates：Tela + MiniMax-H3 真人 MV 工作流')
-    sub = ap.add_subparsers(dest='op', required=True)
+    p = sub.add_parser('status', help='账本和全部作业的清单；想知道下一步做什么，用 next')
+    p.add_argument('--project', default=None, help=film_help)
+    p.add_argument('--all', action='store_true', help='连同全部作业一起列；不写就等于 LMV.cmd next')
 
-    p = sub.add_parser('status', help='查看项目进度、有效批准账本与作业状态')
-    p.add_argument('--project', default=None, help='项目目录或项目 ID（默认 DEMO-R1）')
+    sub.add_parser('profiles', help='列出视频的档位和模式')
 
-    sub.add_parser('profiles', help='列出 Tela 视频档位与双采模式组合')
-
-    p = sub.add_parser('handoff', help='写入跨客户端追加式交接记录')
-    p.add_argument('--host', required=True, choices=['codex', 'claude', 'agy', 'operator'])
-    p.add_argument('--after', required=True, type=int)
-    p.add_argument('--text', required=True)
-    p.add_argument('--next-step', required=True)
-    p.add_argument('--project', default=None, help='项目目录或项目 ID（默认 DEMO-R1）')
+    p = sub.add_parser('handoff', help='给下一个 AI 留一条交接')
+    p.add_argument('--text', required=True, help='做了什么，还没查的是什么')
+    p.add_argument('--next-step', default=None, help='不写就填 next 说的那一步')
+    p.add_argument('--project', default=None, help=film_help)
+    p.add_argument('--host', default='没写', choices=['codex', 'claude', 'agy', 'operator', '没写'], help='可选：你是哪个客户端')
+    p.add_argument('--after', type=int, default=None, help='可选：你读到的最后一条交接的序号')
     p.add_argument('--chosen', default=None, help='可选：已选方案名称')
     p.add_argument('--rationale', default=None, help='可选：选案理由或依据')
     p.add_argument('--unverified', nargs='*', default=None, help='可选：尚未验证事项列表')
     p.add_argument('--stop-kind', choices=['none', 'strike_3', 'tool_limit_verified', 'blocker'], default=None, help='可选：停步类型')
     p.add_argument('--retry-count', type=int, default=None, help='可选：当前重试计次 (0..3)')
-    p.add_argument('--rules-version', default=None, help='可选：规则版本号')
-    p.add_argument('--waiting-on', default=None, help='可选：等待用户决定事项')
+    p.add_argument('--rules-version', default=None, help='可选：不写就填现在的')
+    p.add_argument('--waiting-on', default=None, help='可选：不写就填在等他回的卡')
 
-    p = sub.add_parser('approve', help='登记用户原话批准、代办或单文件单项破例 (state.db)')
-    p.add_argument('--project', default=None, help='项目目录或项目 ID（默认 DEMO-R1）')
+    # No help line for these two: `next` reads the user's words by itself, nobody writes them down for him.
+    closed = '旧命令，在真片子里停用，只给测试用。用户的话由 LMV.cmd next 自己去读，不用登记'
+    p = sub.add_parser('approve', description=closed)
+    p.add_argument('--project', default=None, help=film_help)
     p.add_argument('--kind', choices=['approval', 'delegate', 'exception'], default='approval')
     p.add_argument('--gate', required=True, help='闸门或授权类型（如 方案/出图/出视频/1..9/定妆/视频/交付）')
     p.add_argument('--scope', required=True, help='授权范围（哪几镜、几张、哪一项）')
@@ -3017,78 +3476,82 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument('--sync-na-reason', default=None, help='非演唱镜头口型不适用原因（绑定本条用户批准）')
     p.add_argument('--hard-checks', default=None, help='可选：16.4 硬检查项 JSON 对象或路径')
 
-    p = sub.add_parser('revoke', help='撤销某条批准并级联作废依赖它的下游放行 (state.db)')
-    p.add_argument('approval_id', help='要撤销的批准编号（如 3 或 #3）')
-    p.add_argument('--quote', required=True, help='用户撤销原话')
-    p.add_argument('--by', default='operator', help='记录端（operator/claude/codex/agy）')
-    p.add_argument('--project', default=None, help='项目目录或项目 ID（默认 DEMO-R1）')
-
-    p = sub.add_parser('select', help='核验八处放大记录并登记用户选定的定妆图 (state.db + golden.jsonl)')
+    p = sub.add_parser('select', description=closed)
     p.add_argument('job')
     p.add_argument('--reviewer', required=True)
     p.add_argument('--note', required=True, help='用户选图原话与理由')
     p.add_argument('--eight-parts', default=None, help='八处放大 JSON 文件路径或 JSON 字符串')
     p.add_argument('--accessories-ok', action='store_true', help='显式确认固定配饰件数与人物自身左右无误')
     p.add_argument('--accessories', choices=['auto', '通过', '未检查', '失败'], default='auto')
-    p.add_argument('--project', default=None, help='项目目录或项目 ID（默认 DEMO-R1）')
+    p.add_argument('--project', default=None, help=film_help)
     p.add_argument('--shot', default=None, help='镜头或造型编号（默认同 job 名）')
     p.add_argument('--version', default='v001', help='版本号（默认 v001）')
     p.add_argument('--no-copy', action='store_true', help='不复制定妆副本到项目目录')
     p.add_argument('--golden-out', default=None, help=argparse.SUPPRESS)
 
-    p = sub.add_parser('compare', help='校验同条件双底模 A/B 对照记录')
+    p = sub.add_parser('compare', help='核对两个视频模型的对照记录')
     p.add_argument('left')
     p.add_argument('right')
 
-    p = sub.add_parser('check', help='核对登记表权重、二进制组件与系统资源')
+    p = sub.add_parser('check', help='核对模型文件和程序文件有没有缺、有没有坏')
     p.add_argument('--sha', action='store_true')
     p.add_argument('--all', action='store_true')
 
-    p = sub.add_parser('song', help='按 24fps/48kHz 时钟裁切干声 drive.wav 与混音 mix.wav')
+    p = sub.add_parser('song', help='从歌里切一段声音；量歌、分段用 beats')
     p.add_argument('job')
     p.add_argument('--segment', default='hook')
-    p.add_argument('--project', default=None, help='项目目录或项目 ID（默认 DEMO-R1）')
+    p.add_argument('--project', default=None, help=film_help)
 
-    still_allow_stock = '--trial' in raw_argv
-    p = sub.add_parser('still', help='运行定妆生图（生产固定 texture VAE；stock 仅限 --trial）')
-    p.add_argument('job')
-    p.add_argument('--look', default='glass')
+    p = sub.add_parser('trial', help='技术试拍，要先 show trial；出来的东西进不了片子')
+    what = p.add_subparsers(dest='what', required=True, metavar='still|video')
+
+    p = what.add_parser('still', help='试一张图')
+    p.add_argument('job', help='给它起个英文名')
+    p.add_argument('--prompt', required=True, help='英文描述；或者一个 .txt；或者一个 .json，写 prompt 和要改的数：refs width height steps weight control init')
     p.add_argument('--seed', type=int, default=138021)
-    p.add_argument(
-        '--vae',
-        choices=['texture', 'stock'] if still_allow_stock else ['texture'],
-        default='texture',
-        help='生产固定 texture；stock 仅在同时传 --trial 时开放对照',
-    )
-    p.add_argument('--trial', action='store_true', help='技术试拍（产物永久标记 trial，不进成片）')
-    p.add_argument('--project', default=None)
+    p.add_argument('--vae', choices=['texture', 'stock'], default='texture')
+    p.add_argument('--project', default=None, help=film_help)
+    p.set_defaults(trial=True)
 
-    p = sub.add_parser('video', help='运行 Tela H3 真歌驱动视频渲染')
-    p.add_argument('job')
+    p = what.add_parser('video', help='试一条视频')
+    p.add_argument('job', help='给它起个英文名')
+    p.add_argument('--photo', required=True, help='从哪张图开始：出过图的作业名')
+    p.add_argument('--prompt', required=True, help='英文，写她做什么；或者一个 .txt，照手册 16 写全六段')
+    p.add_argument('--song', default=None, help='对口型才要：song 切出来的声音作业名')
+    p.add_argument('--audio-style', choices=list(AUDIO_STYLES), default='auto', help='口型写法，看手册 07')
     p.add_argument('--model', choices=['standard', 'v3'], default=DB['default'])
-    p.add_argument('--photo', required=True, help='定妆作业名')
-    p.add_argument('--song', required=True, help='音频作业名')
-    p.add_argument('--prompt', default='hook')
-    p.add_argument('--audio-style', choices=list(AUDIO_STYLES), default='auto', help='3.6 口型提示词写法 (auto/a/b/c/legacy)')
     p.add_argument('--seed', type=int, default=138021)
     p.add_argument('--profile', choices=sorted(PROFILES), default='base16')
     p.add_argument('--duty', type=int, choices=[65, 100], default=100)
     p.add_argument('--vram', type=int, choices=[8, 10], default=8)
-    p.add_argument('--trial', action='store_true', help='技术验证。仍要过身份筛查，不代表采纳或交付')
     p.add_argument('--mode', choices=['split', 'super', 'direct', 'x2'], default='split')
     p.add_argument('--ref-size', choices=['match', 'max'], default='match')
-    p.add_argument('--loose', action='store_true', help='不把同一张定妆图再作首帧约束')
+    p.add_argument('--loose', action='store_true', help='不把同一张图再作首帧约束')
     p.add_argument('--control', type=Path)
     p.add_argument('--cache', choices=['off', 'liteca', 'dna', 'spark', 'spectral'], default='off')
-    p.add_argument('--plan', action='store_true')
-    p.add_argument('--project', default=None)
+    p.add_argument('--project', default=None, help=film_help)
+    p.set_defaults(trial=True)
 
     for fwd_name in FORWARDED_TOOLS:
-        fp = sub.add_parser(fwd_name, help=f'转发至 system\\tools\\{FORWARDED_TOOLS[fwd_name][0]}.py')
+        fp = sub.add_parser(fwd_name, help=FORWARDED_TOOLS[fwd_name][2])
         fp.add_argument('rest', nargs=argparse.REMAINDER)
+    return ap
 
-    a = ap.parse_args(raw_argv)
+
+def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] in FORWARDED_TOOLS:
+        return _dispatch_forwarded(raw_argv[0], raw_argv[1:])
+    if raw_argv and raw_argv[0] in (*line.COMMANDS, *line.GONE):
+        return line.main(raw_argv)
+    if raw_argv and raw_argv[0] == 'status' and '--all' not in raw_argv:
+        return line.main(['next', *raw_argv[1:]])
+    if raw_argv and raw_argv[0] in ('check', 'profiles', 'compare'):
+        raw_argv = _without_film(raw_argv)
+    a = parser().parse_args(raw_argv)
     require(0 <= getattr(a, 'seed', 0) < 2**32, '种子必须在 uint32 范围')
+    if hasattr(a, 'project') and a.op != 'status':
+        a.project = str(line.project_of(a.project or None))  # chosen once, by the same rule as the line; nothing below may guess
     if a.op == 'check':
         stop_if_not_installed()
         check_db()
@@ -3120,18 +3583,14 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             p_asset = asset(k, a.sha)
             print(k, p_asset.name, flush=True)
-        if (PROJECT / 'song.json').is_file():
-            for k, v in read(PROJECT / 'song.json')['inputs'].items():
+        for song_file in (p / 'song.json' for p in line.fm.films()):
+            for v in read(song_file)['inputs'].values() if song_file.is_file() else ():
                 checked(v, True)
-        else:
-            print(f'没有 {PROJECT.name} 这个项目，歌曲输入没有核对')
         print('active', DB['default'], 'verified', len(roles) - skipped, 'sha256' if a.sha else 'sizes', res())
     elif a.op == 'select':
         select(a)
     elif a.op == 'approve':
         cmd_approve(a)
-    elif a.op == 'revoke':
-        cmd_revoke(a)
     elif a.op == 'profiles':
         table()
     elif a.op == 'status':
@@ -3140,24 +3599,88 @@ def main(argv: list[str] | None = None) -> int:
         relay(a)
     elif a.op == 'compare':
         compare(a)
-    elif a.op == 'still':
-        portrait(a)
     elif a.op == 'song':
         song(a)
-    elif a.op == 'video':
-        film(a)
+    elif a.op == 'trial':
+        with flow.claimed(resolve_project_dir(a.project), a.job):
+            (portrait if a.what == 'still' else film)(a)
+        made = JOBS / a.job / ('portrait.png' if a.what == 'still' else 'master.mp4')
+        print(f'试拍出好了：{made}。把它发给用户，写清试的是什么、看到了什么。它进不了片子，不用做卡')
     return 0
 
 
-if __name__ == '__main__':
+ERRORS = (NotInstalled, OSError, RuntimeError, ValueError, KeyError, sqlite3.Error, sp.CalledProcessError)
+
+
+def plain(err: Exception) -> str:
+    """One sentence somebody can act on."""
+    if isinstance(err, NotInstalled):
+        return '\n'.join(('这个工作区还没装齐，先补上再开工：', *('  ' + one for one in err.lines), '安装说明在 INSTALL.md'))
+    if isinstance(err, sqlite3.Error):
+        return (f'这部片子的账本现在打不开（{err}）。先关掉别的正在跑的 LMV 命令，再试一次。'
+                '还不行就告诉用户，不要删也不要改 state.db 和它旁边的 state.db-journal：断电以后账本要靠它们恢复')
+    if isinstance(err, KeyError):
+        at = traceback.extract_tb(err.__traceback__)[-1:]
+        return (f'少了一项：{err.args[0] if err.args else "没写是哪一项"}' + (f'（{Path(at[0].filename).name} 第 {at[0].lineno} 行要用它）' if at else '')
+                + '。多半是刚写的单子或者清单里漏了这一格，对着 templates 里的样子补上；都不缺，就是程序的错，告诉用户')
+    if isinstance(err, sp.CalledProcessError):
+        return f'{Path(str(err.cmd[0])).name} 没跑成，它自己报的错在上面'
+    if isinstance(err, FileNotFoundError) and err.filename:
+        return f'要用的一个文件不在了：{err.filename}'
+    if isinstance(err, PermissionError) and err.errno:  # one without a number is ours and says itself what is not allowed
+        return f'有个文件现在打不开{"：" + str(err.filename) if err.filename else ""}。多半是别的程序占着它，等几秒再跑同一条命令'
+    return str(err)
+
+
+class _Typable:
+    """PowerShell does not find `LMV.cmd` in the folder it stands in: every command is printed the way both shells take it."""
+
+    def __init__(self, stream: Any):
+        self._stream = stream
+
+    def write(self, text: str) -> int:
+        with self._reader_gone():
+            self._stream.write(re.sub(r'(?<![\\/\w.])LMV\.cmd', r'.\\LMV.cmd', text))
+        return len(text)
+
+    def flush(self) -> None:
+        with self._reader_gone():
+            self._stream.flush()
+
+    @contextmanager
+    def _reader_gone(self) -> Any:
+        """`… | Select-Object -First 8` closes the pipe after eight lines. The command itself is all right and goes on; nobody reads the rest."""
+        try:
+            yield
+        except OSError as exc:
+            if exc.errno not in (errno.EPIPE, errno.EINVAL):
+                raise
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+
+def fault(err: Exception) -> Path:
+    """Where the traceback of a fault of ours was put."""
+    log = ROOT / 'var/cache' / f'工具出错_{time.strftime("%m%d_%H%M%S")}.txt'
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text(words.scrub(''.join(traceback.format_exception(err))), 'utf-8')
+    return log
+
+
+def terminal() -> int:
+    """`main` for the command line: whatever goes wrong comes out as one sentence.
+
+    Somebody who meets a traceback starts mending the tools or the ledger, so a fault of ours goes to a file instead."""
+    sys.stdout, sys.stderr = _Typable(sys.stdout), _Typable(sys.stderr)
     try:
-        sys.exit(main())
-    except NotInstalled as err:
-        print('这个工作区还没装齐，先补上再开工：')
-        for line in err.lines:
-            print('  ' + line)
-        print('补完再跑 .\\LMV.cmd status。安装说明在 INSTALL.md。')
-        sys.exit(2)
-    except (OSError, RuntimeError, ValueError, KeyError, sp.CalledProcessError) as err:
-        print(f'LMV stopped | {err}', file=sys.stderr)
-        sys.exit(2)
+        return main()
+    except ERRORS as err:
+        print(f'LMV stopped | {words.scrub(plain(err))}', file=sys.stderr)
+    except Exception as err:
+        print(f'LMV stopped | 工具自己出错了（{type(err).__name__}：{words.scrub(str(err))}）。经过记在 {fault(err)}，告诉用户，不要改工具', file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(terminal())

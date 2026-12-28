@@ -1,4 +1,4 @@
-"""LMV 7.0 Objective Media Quality Gates & Inspection Board Generator (`gates.py`).
+"""LMV Objective Media Quality Gates & Inspection Board Generator (`gates.py`).
 
 Implements:
 1. `tonal_drift(video_or_frames, first_frame, *, flash_frames=None, calibrated=False)`
@@ -42,6 +42,7 @@ for _p in (str(BASE_DIR), str(QC_LIB)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import identity_eval
 import job_proc
 import state_db
 
@@ -76,8 +77,6 @@ except ImportError:
 
 REGISTRY_PATH = ROOT / "system" / "config" / "registry.json"
 LICENSE_TIERS: tuple[str, ...] = ("internal", "release")
-YUNET_REGISTRY_KEYS: tuple[str, ...] = ("yunet", "det.yunet", "qc.yunet")
-NONCOMMERCIAL_QC_FILENAMES: frozenset[str] = frozenset({"det_10g.onnx", "w600k_r50.onnx"})
 
 PROTECTED_WRITE_TOPDIRS: tuple[str, ...] = (
     *site_policy.ROOT_DIRS,
@@ -259,39 +258,6 @@ def _iter_video_frames(
 _DET_SESSION_CACHE: dict[str, Any] = {}
 
 
-def _resolve_release_yunet_path() -> Path | None:
-    """Locate a registered `release_ok=='可'` & explicit `role=='production'` YuNet ONNX detector with verified SHA-256."""
-    reg = _load_registry()
-    assets = reg.get("assets") if isinstance(reg.get("assets"), Mapping) else {}
-    for key in YUNET_REGISTRY_KEYS:
-        row = assets.get(key)
-        if not isinstance(row, Mapping):
-            continue
-        if row.get("release_ok") != "可":
-            continue
-        # R3: require explicit role == 'production' (never default missing role to 'production')
-        if row.get("role") != "production":
-            continue
-        raw_p_str = str(row.get("path") or "").strip()
-        if not raw_p_str:
-            continue
-        expected_sha = str(row.get("sha256") or "").strip().lower()
-        if len(expected_sha) != 64 or not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
-            continue
-        raw_p = Path(raw_p_str)
-        cand = raw_p if raw_p.is_absolute() else (ROOT / raw_p)
-        if cand.name.lower() in NONCOMMERCIAL_QC_FILENAMES:
-            raise ValueError(f"release 模式严禁将非商用模型伪装登记为 YuNet: {cand}")
-        if not cand.is_file():
-            continue
-        if "bytes" in row and row["bytes"] is not None and cand.stat().st_size != int(row["bytes"]):
-            continue
-        if _sha256_file(cand) != expected_sha:
-            continue
-        return cand
-    return None
-
-
 def _detect_faces(
     bgr: np.ndarray,
     *,
@@ -306,7 +272,7 @@ def _detect_faces(
     h_img, w_img = bgr.shape[:2]
 
     if tier == "release":
-        yunet_path = _resolve_release_yunet_path()
+        yunet_path = identity_eval.resolve_release_yunet_path(_load_registry(), ROOT)
         if yunet_path is None or not hasattr(cv2, "FaceDetectorYN"):
             return [], "未检查", None
         detector = cv2.FaceDetectorYN.create(str(yunet_path), "", (w_img, h_img), 0.50, 0.40, 5000)
@@ -382,11 +348,6 @@ def _detect_faces(
             return res, "已检查", "haar"
         return [], "已检查", "haar"
     return [], "未检查", None
-
-
-def _detect_faces_scrfd(bgr: np.ndarray) -> list[tuple[float, float, float, float, np.ndarray | None]]:
-    faces, _, _ = _detect_faces(bgr, license_tier="internal")
-    return faces
 
 
 def _match_aspect_resize(src: np.ndarray, target_w: int, target_h: int) -> np.ndarray:
@@ -1170,7 +1131,7 @@ def lip_motion_check(
 
     # Check detector availability under license_tier BEFORE loading any ONNX or MediaPipe model
     if tier == "release":
-        yunet_path = _resolve_release_yunet_path()
+        yunet_path = identity_eval.resolve_release_yunet_path(_load_registry(), ROOT)
         if yunet_path is None or not hasattr(cv2, "FaceDetectorYN"):
             hard_fail = len(codes) > 0
             return {
@@ -1208,7 +1169,7 @@ def lip_motion_check(
     if tier == "internal" and mp is not None and mp_task is not None:
         try:
             opts = mp.tasks.vision.FaceLandmarkerOptions(
-                base_options=mp.tasks.vision.BaseOptions(model_asset_path=str(mp_task)),
+                base_options=mp.tasks.vision.BaseOptions(model_asset_buffer=Path(mp_task).read_bytes()),
                 num_faces=1,
                 running_mode=mp.tasks.vision.RunningMode.IMAGE,
             )
@@ -1743,7 +1704,7 @@ def make_review_board(
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="gates.py",
-        description="LMV 7.0 客观画质/音画门禁与八处放大对照板生成器",
+        description="LMV 客观画质/音画门禁与八处放大对照板生成器",
     )
     ap.add_argument("--video", default="", help="待检查视频路径（运行运动活性与闪光安全检查；配 --first-frame 跑影调漂移；配 --vocals 跑口型检查）")
     ap.add_argument("--first-frame", default="", help="首帧定妆图路径（配合 --video 执行 16.3 运动补偿影调漂移检查）")
@@ -1758,8 +1719,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--license-tier",
         choices=["internal", "release"],
-        default="internal",
-        help="许可档位（release 档严禁加载非商用 det_10g 与待核 mp，缺商用 YuNet 时标 '未检查'）",
+        help="许可档位，不写就按这部片子给谁看（release 档严禁加载非商用 det_10g 与待核 mp，缺商用 YuNet 时标 '未检查'）",
     )
     ap.add_argument("--json", action="store_true", help="输出结构化 JSON")
     return ap
@@ -1774,12 +1734,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         ap.print_help(sys.stderr)
         return 2
 
-    report: dict[str, Any] = {"ok": True, "license_tier": args.license_tier}
+    report: dict[str, Any] = {"ok": True}
     hard_failed = False
 
     try:
         job_proc.system_resources(ROOT, enforce=True)
-        tier = _normalize_license_tier(args.license_tier)
+        from lmv import tier_of
+        first = args.video or args.still or args.board_candidate or args.style_compare[0]
+        tier = report["license_tier"] = args.license_tier or tier_of(Path(first))
 
         if args.still:
             report["still_telemetry"] = still_telemetry(args.still, license_tier=tier)

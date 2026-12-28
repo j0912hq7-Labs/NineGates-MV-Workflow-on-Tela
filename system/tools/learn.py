@@ -1,4 +1,4 @@
-"""LMV 7.0 Failure Library Manager (`failures.jsonl`).
+"""LMV Failure Library Manager (`failures.jsonl`).
 
 Appends validated failure records with auto-incremented `F<N>` IDs, marks stale records
 as `'待复核'` on engine/model upgrades, and queries top-K relevant historical lessons
@@ -33,6 +33,7 @@ if str(BASE_DIR) not in sys.path:
 
 import job_proc
 import state_db
+import words
 
 _TMP_ENV = job_proc.temp_env(ROOT)
 os.environ.update(_TMP_ENV)
@@ -144,6 +145,25 @@ PREFERRED_FIDS_BY_CODE: dict[str, tuple[str, ...]] = {
     "E_EDIT_SEAM": ("F29", "F30"),
     "E_COMPAT": ("F40", "F46"),
 }
+
+NOT_SAID = "没看过"
+
+
+def spoken(rec: dict[str, Any]) -> str:
+    """The user's own words behind a record, or ''. The oldest records hold a remark of ours in that place."""
+    quote = str(rec.get("owner_quote") or "").strip()
+    return "" if quote == NOT_SAID or quote.startswith("历史复盘记录") else quote
+
+
+def labelled(rec: dict[str, Any]) -> dict[str, Any]:
+    """A record as others may read it: with who said it. How to work with the user is proven by his words and by nothing else."""
+    said = spoken(rec)
+    return {
+        **rec,
+        "cause_verified": bool(rec.get("cause_verified") and (said or rec.get("category") != "流程")),
+        "origin": f"用户原话：“{said}”" if said else "AI 自己记的，没有用户原话",
+    }
+
 
 REQUIRED_RECORD_FIELDS: tuple[str, ...] = (
     "id",
@@ -346,8 +366,12 @@ def validate_record_fields(rec: dict[str, Any]) -> dict[str, Any]:
         if not _HEX64_RE.match(sha_clean):
             raise ValueError(f"model_sha256 必须为 64 位小写十六进制哈希或 null: {sha!r}")
         rec["model_sha256"] = sha_clean
+    if rec["category"] not in CODE_TO_CATEGORY.values():
+        raise ValueError(f"分类只能写这几种：{'、'.join(dict.fromkeys(CODE_TO_CATEGORY.values()))}")
+    if rec["cause_verified"] and not labelled(rec)["cause_verified"]:
+        raise ValueError("流程类的教训要写成已证实，得用 --quote 带上用户自己的原话。没有就不写 --verified")
     quote = rec["owner_quote"].strip()
-    if quote != "没看过":
+    if quote != NOT_SAID:
         state_db.validate_quote(quote, require_human_substance=True)
     rec["owner_quote"] = quote
     return rec
@@ -364,7 +388,7 @@ def append_failure(
     job: str,
     shot: str,
     evidence: str,
-    quote: str = "没看过",
+    quote: str = NOT_SAID,
     engine_version: str = "tela 0.5.25",
     model_sha256: str | None = None,
     category: str | None = None,
@@ -395,7 +419,7 @@ def append_failure(
         "action": str(action).strip(),
         "outcome": str(outcome).strip() if str(outcome).strip() else "已录入失败库，待回归测试验证",
         "evidence_path": str(evidence).strip(),
-        "owner_quote": str(quote).strip() if str(quote).strip() else "没看过",
+        "owner_quote": str(quote).strip() or NOT_SAID,
         "status": str(status).strip(),
         "category": cat,
     }
@@ -560,14 +584,15 @@ def query_failures(
         scored = [(1.0, _fid_num(r), r) for r in records]
 
     scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-    return [item[2] for item in scored[:top]]
+    return [labelled(item[2]) for item in scored[:top]]
 
 
 def format_failure_brief(rec: dict[str, Any]) -> str:
-    verified_tag = "已证实" if rec.get("cause_verified") else "猜测"
+    rec = labelled(rec)
+    verified_tag = "已证实" if rec["cause_verified"] else "猜测"
     stale_tag = " [待复核]" if rec.get("status") == "待复核" else ""
     return (
-        f"[{rec.get('id')}{stale_tag}] {rec.get('code')} ({rec.get('category')}, {verified_tag}): "
+        f"[{rec.get('id')}{stale_tag}] {rec.get('code')} ({rec.get('category')}, {verified_tag}；{rec['origin']}): "
         f"{rec.get('symptom')} -> 做法: {rec.get('action')}"
     )
 
@@ -575,7 +600,7 @@ def format_failure_brief(rec: dict[str, Any]) -> str:
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="learn.py",
-        description="LMV 7.0 失败库管理（追加新教训、升级标待复核、按故障码检索历史教训）",
+        description="LMV 失败库管理（追加新教训、升级标待复核、按故障码检索历史教训）",
     )
     ap.add_argument("--file", default=str(DEFAULT_FAILURES_PATH), help="failures.jsonl 路径")
     ap.add_argument("--query", action="store_true", help="查询匹配的历史失败记录")
@@ -598,7 +623,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--job", default="", help="作业编号")
     ap.add_argument("--shot", default="", help="镜头编号")
     ap.add_argument("--evidence", default="", help="证据文件或目录路径")
-    ap.add_argument("--quote", default="没看过", help="用户原话（未看默认 '没看过'）")
+    ap.add_argument("--quote", default=NOT_SAID, help="用户自己打的原句，程序会去对话记录里核；他没说过就不写")
     ap.add_argument("--engine-version", default="tela 0.5.25", help="引擎版本（如 'tela 0.5.25' 或 'sd-cli da36a8e'）")
     ap.add_argument("--model-sha256", default="", help="模型 SHA-256（可选 64 位 hex）")
     ap.add_argument("--date", default="", help="日期 YYYY-MM-DD（默认今日）")
@@ -661,6 +686,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         ]
         if missing:
             raise ValueError(f"录入失败库缺少必填参数: {', '.join(missing)}")
+        if args.quote and args.quote.strip() != NOT_SAID:
+            words.find(args.quote)  # the user's own words or nothing: the next agent reads this line as fact
 
         rec = append_failure(
             code=args.code,
@@ -672,7 +699,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             job=args.job,
             shot=args.shot,
             evidence=args.evidence,
-            quote=args.quote or "没看过",
+            quote=args.quote,
             engine_version=args.engine_version,
             model_sha256=args.model_sha256 or None,
             category=args.category or None,

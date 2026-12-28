@@ -1,4 +1,4 @@
-"""LMV 7.0 Point, MediaPipe Face-Envelope, and Blender Planar Tracker (`track.json` Appendix F.6).
+"""LMV Point, MediaPipe Face-Envelope, and Blender Planar Tracker (`track.json` Appendix F.6).
 
 Implements:
 - Pyramidal Lucas-Kanade (`cv2.calcOpticalFlowPyrLK`) point & multi-point patch tracker with forward-backward
@@ -188,7 +188,7 @@ def _resolve_safe_project_dir(
     if not raw or "\x00" in raw:
         raise ValueError("--project 不能为空")
     norm_raw = raw[4:] if raw.startswith("\\\\?\\") else raw
-    if re.match(r"^[cCeEfF]:", norm_raw):
+    if norm_raw[:2].upper() in site_policy.DRIVES:
         raise ValueError(f"硬规则 19 拦截: --project 禁止指向 受保护的盘 ({raw!r})")
     if any(seg == ".." for seg in re.split(r"[\\/]+", norm_raw)):
         raise ValueError(f"路径穿越拦截: --project 禁止包含 '..' ({raw!r})")
@@ -682,7 +682,7 @@ def track_face_envelope(
     frames = _load_bgr_sequence(video_or_frames)
 
     opts = mp.tasks.vision.FaceLandmarkerOptions(
-        base_options=mp.tasks.BaseOptions(model_asset_path=str(task_file)),
+        base_options=mp.tasks.BaseOptions(model_asset_buffer=Path(task_file).read_bytes()),
         num_faces=1,
         running_mode=mp.tasks.vision.RunningMode.IMAGE,
     )
@@ -1167,7 +1167,7 @@ def validate_planar_stability(
 def main(argv: Sequence[str] | None = None) -> int:
     os.environ.update(job_proc.temp_env(DEFAULT_ROOT))
     os.environ["PIP_CACHE_DIR"] = str(DEFAULT_ROOT / "var" / "cache" / "pip")
-    ap = argparse.ArgumentParser(description="LMV 7.0 点/人脸包络/Blender 平面跟踪器与 track.json 验收")
+    ap = argparse.ArgumentParser(description="LMV 点/人脸包络/Blender 平面跟踪器与 track.json 验收")
     ap.add_argument("--input", type=Path, help="输入视频或帧目录")
     ap.add_argument("--out", type=Path, help="输出 Appendix F.6 track.json 路径")
     ap.add_argument("--project", type=str, default=None, help="可选项目名或目录（自动从项目 state.db 推断 license_tier）")

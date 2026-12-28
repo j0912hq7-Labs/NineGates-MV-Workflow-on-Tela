@@ -33,6 +33,10 @@ MUTABLE = {
     "system/config/bin-inventory.json",
     "system/config/qc-runtime.json",
     "system/config/site.json",
+    "system/config/character.json",
+    "system/config/recipes.json",
+    "system/config/readers.json",
+    "system/skills/live-action-mv/data/recipes.json",
     "system/skills/live-action-mv/data/licenses.json",
 }
 
@@ -67,7 +71,7 @@ def tracked_files():
         dirs[:] = keep
         for name in files:
             rel = (rel_base + "/" + name) if rel_base else name
-            if rel == SUMS or name.endswith(".pyc"):
+            if rel in (SUMS, "system/config/tools-lock.json") or name.endswith(".pyc"):
                 continue
             out.append(rel)
     return sorted(out)

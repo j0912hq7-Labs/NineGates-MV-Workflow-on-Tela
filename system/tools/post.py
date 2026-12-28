@@ -1,4 +1,4 @@
-"""LMV 7.0 Float32 Linear-Light Editorial & Finishing Engine (`post.py`).
+"""LMV Float32 Linear-Light Editorial & Finishing Engine (`post.py`).
 
 Implements the single-pass Section 7.8 / 10.2 / 11.1 / 11.2 / Appendix A15 pipeline:
   1. Decode `candidate.mp4` (`yuv444p` BT.709), crop to `1920x1080` (`y=4` on `1920x1088`;
@@ -68,14 +68,16 @@ import cv2  # type: ignore[import-not-found]
 import numpy as np  # type: ignore[import-not-found]
 
 import job_proc
+import film as fm
+from film import gone_bad
+import reel
+import rights
 import state_db
 
 os.environ.update(job_proc.temp_env(ROOT))
 
 FFMPEG_BIN = ROOT / "system" / "media" / "bin" / "ffmpeg.exe"
 FFPROBE_BIN = ROOT / "system" / "media" / "bin" / "ffprobe.exe"
-REGISTRY_PATH = ROOT / "system" / "config" / "registry.json"
-LICENSES_DATA_PATH = ROOT / "system" / "skills" / "live-action-mv" / "data" / "licenses.json"
 
 _FORBIDDEN_WRITE_DRIVES: frozenset[str] = frozenset(site_policy.DRIVES)
 _PROTECTED_ROOT_SUBDIRS: tuple[str, ...] = (
@@ -820,17 +822,9 @@ def burn_preview_watermark(rgb_disp: np.ndarray, text: str = PREVIEW_WATERMARK_T
 
 
 def resolve_media_path(raw_path: str | os.PathLike[str], project_dir: Path) -> Path:
-    """Resolve `edit.json` paths per Appendix F.5 #6 (`assets/` & `var/` from `<LMV>`, else `project_dir`)."""
-    s = str(raw_path).strip()
-    p = Path(s)
-    if p.is_absolute():
-        return p
-    norm = s.replace("\\", "/")
-    if norm.startswith(("assets/", "var/", "system/")):
-        cand_root = ROOT / norm
-        if cand_root.exists() or not (project_dir / norm).exists():
-            return cand_root
-    return project_dir / p
+    """A file that `edit.json` names, found the same way by every tool that reads the film's lists."""
+    from shots import locate
+    return locate(raw_path, project_dir)
 
 
 def is_sequence_pattern(raw_path: str) -> bool:
@@ -859,7 +853,7 @@ def _compute_asset_or_sequence_digest(
     s = str(pattern_or_file)
     if not is_sequence_pattern(s):
         if not pattern_or_file.is_file():
-            raise FileNotFoundError(f"Missing media file: {pattern_or_file}")
+            raise FileNotFoundError(f"找不到 {pattern_or_file}。把文件放回去，或者改 edit.json 里的路径")
         return state_db.sha256_file(pattern_or_file), False, None, [pattern_or_file]
 
     parent = pattern_or_file.parent
@@ -870,7 +864,7 @@ def _compute_asset_or_sequence_digest(
         seq_files = [expand_sequence_frame_path(pattern_or_file, start_frame + i) for i in range(frames)]
         for fp in seq_files:
             if not fp.is_file():
-                raise FileNotFoundError(f"Missing sequence frame: {fp}")
+                raise FileNotFoundError(f"这一串图里缺了 {fp}。补齐，或者在 edit.json 里少用几张")
     else:
         regex_str = re.escape(pattern_or_file.name)
         regex_str = re.sub(r"(?:\\#){2,}", lambda m: rf"(\d{{{len(m.group(0)) // 2}}})", regex_str)
@@ -948,16 +942,30 @@ def inspect_master_wav(wav_path: Path) -> dict[str, Any]:
     }
 
 
-def decode_candidate_clip_display_frames(
-    clip_path: Path,
-    target_w: int,
-    target_h: int,
-    needed_indices: set[int],
-) -> tuple[dict[int, np.ndarray], int, dict[str, Any]]:
-    """Step 1: Decode `candidate.mp4` (`yuv444p` BT.709), crop/Lanczos-downscale to `(target_w, target_h)`.
+class ClipFrames:
+    """Step 1: the frames of one clip that the edit uses, in display RGB. They are decoded when the edit comes to them and let go once it has
+    passed them: held all at once, 35 seconds in 1080p take about 21 GB."""
 
-    Returns `(frames_by_src_idx_in_display_srgb_float32, total_src_frames, stream_meta)`.
-    """
+    def __init__(self, path: Path, w: int, h: int, needed: set[int]) -> None:
+        self.path, self.w, self.h, self.needed, self._held = path, w, h, needed, None
+        self.vf, frames = _clip_filter(path, w, h)  # what is wrong with a clip is said before anything is rendered
+        if frames is not None and needed and frames <= max(needed):
+            raise ValueError(f"Clip {path} has only {frames} frames, but edit.json requires source frame {max(needed)}")
+
+    def __contains__(self, frame: int) -> bool:
+        return frame in self.needed
+
+    def __getitem__(self, frame: int) -> np.ndarray:
+        if self._held is None:
+            self._held = _decode_frames(self.path, self.w, self.h, self.needed, self.vf)
+        return self._held[frame]
+
+    def free(self) -> None:
+        self._held = None
+
+
+def _clip_filter(clip_path: Path, target_w: int, target_h: int) -> tuple[str, int | None]:
+    """How `candidate.mp4` (`yuv444p` BT.709) is cropped and Lanczos-downscaled to the size of the film, and how many frames its header names."""
     if clip_path.name.lower() == "master.mp4":
         raise ValueError(
             f"E_FORBIDDEN_MASTER_MP4: 严禁使用 4:2:0 二次压缩的 master.mp4 ({clip_path})，必须使用 candidate.mp4 (7.1)"
@@ -969,10 +977,12 @@ def decode_candidate_clip_display_frames(
     vs = v_streams[0]
     src_w = int(vs["width"])
     src_h = int(vs["height"])
-    pix_fmt = str(vs.get("pix_fmt", ""))
     color_range = str(vs.get("color_range", "tv")).lower()
     rin = "full" if color_range in ("pc", "full", "jpeg") else "limited"
 
+    if fm.turned((src_w, src_h), (target_w, target_h)):
+        raise ValueError(f"{clip_path.name} 是{'竖' if src_h > src_w else '横'}的（{src_w}×{src_h}），剪辑表的 size 写的是 [{target_w}, {target_h}]，会裁掉大半个画面。"
+                         f"size 改成 [{target_h}, {target_w}]")
     r_fps = Fraction(str(vs.get("avg_frame_rate") or vs.get("r_frame_rate") or "24/1"))
     if r_fps != Fraction(24, 1):
         raise ValueError(f"Clip {clip_path} frame rate must be 24 fps, got {r_fps}")
@@ -1012,8 +1022,11 @@ def decode_candidate_clip_display_frames(
     filters.append(
         f"zscale=w={target_w}:h={target_h}:f=lanczos:min=bt709:m=gbr:rin={rin}:r=full,format=gbrpf32le"
     )
-    vf = ",".join(filters)
+    count = str(vs.get("nb_frames", ""))
+    return ",".join(filters), int(count) if count.isdigit() else None
 
+
+def _decode_frames(clip_path: Path, target_w: int, target_h: int, needed_indices: set[int], vf: str) -> dict[int, np.ndarray]:
     max_needed = max(needed_indices) if needed_indices else 0
     env = job_proc.temp_env(ROOT)
     cmd = [
@@ -1065,7 +1078,7 @@ def decode_candidate_clip_display_frames(
         raise ValueError(
             f"Clip {clip_path} has only {total_read} frames, but edit.json requires source frame {max_needed}"
         )
-    return frames_out, total_read, {"src_w": src_w, "src_h": src_h, "pix_fmt": pix_fmt, "color_range": color_range}
+    return frames_out
 
 
 def _decode_single_image_rgba_float32(frame_path: Path, target_w: int, target_h: int) -> np.ndarray:
@@ -1099,7 +1112,7 @@ def _decode_single_image_rgba_float32(frame_path: Path, target_w: int, target_h:
         gbra = np.frombuffer(r.stdout, dtype="<f4").reshape((4, target_h, target_w))
         return np.stack([gbra[2], gbra[0], gbra[1], gbra[3]], axis=-1).copy()
 
-    raw = cv2.imread(str(frame_path), cv2.IMREAD_UNCHANGED)
+    raw = cv2.imdecode(np.fromfile(str(frame_path), dtype=np.uint8), cv2.IMREAD_UNCHANGED)  # imread cannot open a path with Chinese in it
     if raw is None:
         raise RuntimeError(f"OpenCV failed to read image: {frame_path}")
     if raw.shape[1] != target_w or raw.shape[0] != target_h:
@@ -1318,7 +1331,7 @@ def _ease_value(t: float, ease_name: str) -> float:
     raise ValueError(f"Unknown ease={ease_name!r}")
 
 
-def _is_singing_clip(clip: Mapping[str, Any], project_dir: Path, use_state_db: bool) -> bool:
+def _is_singing_clip(clip: Mapping[str, Any], project_dir: Path) -> bool:
     raw_sing = clip.get("singing")
     if isinstance(raw_sing, bool):
         return raw_sing
@@ -1341,7 +1354,7 @@ def _is_singing_clip(clip: Mapping[str, Any], project_dir: Path, use_state_db: b
                 except (OSError, ValueError):
                     pass
 
-    if use_state_db and (project_dir / "state.db").is_file():
+    if (project_dir / "state.db").is_file():
         sha = str(clip.get("sha256", "")).strip().lower()
         conn = state_db.connect(project_dir, init_schema=False)
         try:
@@ -1867,144 +1880,45 @@ def _assert_not_immutable_delivered_master(target: Path, project_dir: Path | Non
             raise PermissionError(f"交付母版目录内已存在文件只读，严禁覆盖: {target} (Hard Rule 19)")
 
 
-def _write_sequence_manifest_file(project_dir: Path, seq_sha: str, manifest_bytes: bytes) -> Path:
-    """Persist deterministic sequence manifest bytes under `<project_dir>\\.manifests\\`."""
+def _keep(project_dir: Path, sha: str, ending: str, body: bytes) -> Path:
+    """A small file a film was made from, kept under its fingerprint in `<project_dir>\\.manifests\\`: the list of a sequence's frames, the edit list."""
     safe_proj = _assert_safe_lmv_path(project_dir, is_dir=True, label="project_dir")
-    safe_dir = _assert_safe_lmv_path(safe_proj / ".manifests", is_dir=True, label="seq_manifest_dir")
+    safe_dir = _assert_safe_lmv_path(safe_proj / ".manifests", is_dir=True, label="manifest_dir")
     safe_dir.mkdir(parents=True, exist_ok=True)
-    mf_path = (safe_dir / f"{seq_sha}.seq.manifest").resolve()
-    if mf_path.is_file() and state_db.sha256_file(mf_path) == seq_sha:
-        return mf_path
-    tmp_mf = safe_dir / f"{seq_sha}.tmp.{os.getpid()}.seq.manifest"
-    tmp_mf.write_bytes(manifest_bytes)
-    os.replace(tmp_mf, mf_path)
-    if state_db.sha256_file(mf_path) != seq_sha:
-        raise RuntimeError(f"Sequence manifest hash verification failed for {mf_path}")
-    return mf_path
+    path = (safe_dir / f"{sha}{ending}").resolve()
+    if path.is_file() and state_db.sha256_file(path) == sha:
+        return path
+    tmp = safe_dir / f"{sha}.tmp.{os.getpid()}{ending}"
+    tmp.write_bytes(body)
+    os.replace(tmp, path)
+    if state_db.sha256_file(path) != sha:
+        raise RuntimeError(f"Hash verification failed for {path}")
+    return path
 
 
-def _load_registry_and_licenses() -> tuple[dict[str, Any], dict[str, Any]]:
-    reg_assets: dict[str, Any] = {}
-    if REGISTRY_PATH.is_file():
-        try:
-            reg_doc = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
-            if isinstance(reg_doc, Mapping) and isinstance(reg_doc.get("assets"), Mapping):
-                reg_assets = dict(reg_doc["assets"])
-        except (OSError, ValueError):
-            reg_assets = {}
-    lic_reg: dict[str, Any] = {}
-    if LICENSES_DATA_PATH.is_file():
-        try:
-            lic_doc = json.loads(LICENSES_DATA_PATH.read_text(encoding="utf-8"))
-            if isinstance(lic_doc, Mapping) and isinstance(lic_doc.get("registry_assets"), Mapping):
-                lic_reg = dict(lic_doc["registry_assets"])
-        except (OSError, ValueError):
-            lic_reg = {}
-    return reg_assets, lic_reg
+def _luma(rgb_disp: np.ndarray) -> np.ndarray:
+    sub = np.clip(np.asarray(rgb_disp[::4, ::4], dtype=np.float32), 0.0, 1.0)
+    return 16.0 + 219.0 * (0.2126 * sub[..., 0] + 0.7152 * sub[..., 1] + 0.0722 * sub[..., 2])
 
 
-def _resolve_unregistered_input_provenance(
-    project_dir: Path,
-    input_path: Path,
-    input_sha256: str,
-    *,
-    kind: str,
-    proj_tier: str,
-) -> tuple[str, dict[str, Any]]:
-    """Determine `(license_tier, metadata)` for an input not yet in `state.db`.
+# The delivery measures black and standing pictures on the finished file. The same two measures are taken here, while the cut can still be changed and before he has looked at it twice.
+def dark(rgb_disp: np.ndarray) -> bool:
+    return float(np.percentile(_luma(rgb_disp), 99)) <= 20.0
 
-    NEVER auto-launders unknown external `audio_master`, `lut`, `layer`, or `matte` files
-    as `license_tier='release'`:
-      - `registry.json` (+ `licenses.json`): requires matching SHA-256, `release_ok == '可'`, `role == 'production'`.
-      - `song.json` (`audio_master`): requires matching SHA-256 AND explicit `release_ok == '可'` for `release` tier
-        (missing `release_ok` stays `'internal'` / `'待核'`, never laundered to `'release'`).
-      - `credits.json` (`.cube` LUTs / 3D layers / assets): requires matching SHA-256, complete attribution fields,
-        and explicit `release_ok == '可'` for `release` tier.
-      - Otherwise taints with `license_tier='internal', unknown_lineage=True, release_ok='不可'`.
-    """
-    sha = input_sha256.strip().lower()
-    reg_assets, lic_reg = _load_registry_and_licenses()
-    for reg_key, reg_entry in reg_assets.items():
-        if not isinstance(reg_entry, Mapping):
-            continue
-        if str(reg_entry.get("sha256", "")).strip().lower() == sha:
-            rel_r = str(reg_entry.get("release_ok", "不可")).strip()
-            l_entry = lic_reg.get(reg_key)
-            rel_l = str(l_entry.get("release_ok", rel_r)).strip() if isinstance(l_entry, Mapping) else rel_r
-            role = str(reg_entry.get("role", "production")).strip()
-            eff_rel = "可" if (rel_r == "可" and rel_l == "可") else ("不可" if "不可" in (rel_r, rel_l) else "待核")
-            tier = proj_tier if (eff_rel == "可" and role == "production") else "internal"
-            return tier, {"registry_key": str(reg_key), "release_ok": eff_rel, "role": role}
 
-    if kind == "audio_master":
-        song_json_path = project_dir / "song.json"
-        if song_json_path.is_file():
-            try:
-                song_doc = json.loads(song_json_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                song_doc = None
-            if isinstance(song_doc, Mapping):
-                inputs_map = song_doc.get("inputs")
-                if isinstance(inputs_map, Mapping):
-                    for inp_key, inp_entry in inputs_map.items():
-                        if isinstance(inp_entry, Mapping) and str(inp_entry.get("sha256", "")).strip().lower() == sha:
-                            raw_rel = (
-                                inp_entry.get("release_ok")
-                                if inp_entry.get("release_ok") is not None
-                                else song_doc.get("release_ok")
-                            )
-                            eff_rel = str(raw_rel).strip() if (raw_rel is not None and str(raw_rel).strip()) else "待核"
-                            tier = proj_tier if eff_rel == "可" else "internal"
-                            return tier, {
-                                "song_input_key": str(inp_key),
-                                "verified_song_json": True,
-                                "release_ok": eff_rel,
-                            }
-                for top_k in ("sha256", "master_sha256"):
-                    if str(song_doc.get(top_k, "")).strip().lower() == sha:
-                        raw_rel = song_doc.get("release_ok")
-                        eff_rel = str(raw_rel).strip() if (raw_rel is not None and str(raw_rel).strip()) else "待核"
-                        tier = proj_tier if eff_rel == "可" else "internal"
-                        return tier, {
-                            "song_input_key": top_k,
-                            "verified_song_json": True,
-                            "release_ok": eff_rel,
-                        }
+STILL, STILL_FRAMES = 0.05, 5
 
-    if kind in ("lut", "layer", "matte"):
-        credits_json_path = project_dir / "credits.json"
-        if credits_json_path.is_file():
-            try:
-                cred_doc = json.loads(credits_json_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                cred_doc = None
-            cred_assets = cred_doc.get("assets") if isinstance(cred_doc, Mapping) else None
-            if isinstance(cred_assets, list):
-                for idx_c, c_item in enumerate(cred_assets):
-                    if not isinstance(c_item, Mapping):
-                        continue
-                    if str(c_item.get("sha256", "")).strip().lower() != sha:
-                        continue
-                    has_req = all(str(c_item.get(rk, "")).strip() for rk in ("title", "author", "license", "release_ok"))
-                    if not has_req:
-                        break
-                    lic_up = str(c_item.get("license", "")).upper()
-                    needs_attr = bool(c_item.get("attribution_required")) or ("CC-BY" in lic_up or "CC BY" in lic_up)
-                    attr_txt = str(c_item.get("attribution_text") or c_item.get("attribution") or "").strip()
-                    if needs_attr and not attr_txt:
-                        break
-                    c_rel = str(c_item.get("release_ok", "")).strip()
-                    c_role = str(c_item.get("role", "production")).strip() or "production"
-                    c_label = str(c_item.get("id") or c_item.get("title") or f"assets[{idx_c}]")
-                    tier = proj_tier if (c_rel == "可" and c_role == "production") else "internal"
-                    return tier, {
-                        "credits_id": c_label,
-                        "verified_credits_json": True,
-                        "release_ok": c_rel,
-                        "role": c_role,
-                    }
 
-    return "internal", {"unknown_lineage": True, "release_ok": "不可"}
+def _runs(frames: Sequence[int]) -> list[tuple[int, int]]:
+    """[3, 4, 5, 9] → [(3, 6), (9, 10)]"""
+    out: list[tuple[int, int]] = []
+    for f in frames:
+        out[-1:] = [(out[-1][0], f + 1)] if out and out[-1][1] == f else [*out[-1:], (f, f + 1)]
+    return out
+
+
+def _shot_at(clips: Sequence[Mapping[str, Any]], frame: int) -> str:
+    return next((str(c["shot"]) for c in clips if int(c["out_frame"]) <= frame < int(c["out_frame"]) + int(c["frames"])), "")
 
 
 class _RollingFlashTracker:
@@ -2064,46 +1978,6 @@ class _RollingFlashTracker:
         return best
 
 
-def _enforce_synthetic_test_guard(
-    project_dir: Path,
-    *,
-    out_path: Path | None = None,
-    clean_out_path: Path | None = None,
-) -> None:
-    """Ensure `--synthetic-test` NEVER bypasses real projects, `var\\jobs`, or an existing `state.db`."""
-    resolved = _assert_safe_lmv_path(project_dir, is_dir=True, label="--project")
-    root_res = ROOT.resolve()
-    projects_root = (root_res / "projects").resolve()
-    jobs_root = (root_res / "var" / "jobs").resolve()
-    allowed_scratch_roots = ((root_res / "var" / "cache").resolve(), (root_res / "var" / "tmp").resolve())
-
-    if resolved == projects_root or resolved.is_relative_to(projects_root):
-        raise PermissionError(
-            f"--synthetic-test 严禁用于真实项目目录 ({resolved})；真实项目必须经过 state.db 放行门禁！"
-        )
-    if resolved == jobs_root or resolved.is_relative_to(jobs_root):
-        raise PermissionError(f"--synthetic-test 严禁用于生产作业目录 ({resolved})！")
-    if not any(resolved == sr or resolved.is_relative_to(sr) for sr in allowed_scratch_roots):
-        raise PermissionError(
-            f"--synthetic-test 仅限在隔离临时目录 <LMV>\\var\\cache\\ 内运行，拒绝路径: {resolved}"
-        )
-
-    for check_p, lbl in ((resolved, "--project"), (out_path, "--out"), (clean_out_path, "--clean-out")):
-        if check_p is None:
-            continue
-        cp = check_p.resolve()
-        if cp == projects_root or cp.is_relative_to(projects_root) or cp == jobs_root or cp.is_relative_to(jobs_root):
-            raise PermissionError(f"--synthetic-test 严禁读写项目或作业目录 ({lbl}): {cp}")
-        if not any(cp == sr or cp.is_relative_to(sr) for sr in allowed_scratch_roots):
-            raise PermissionError(f"--synthetic-test 输出必须位于 <LMV>\\var\\cache\\ 内 ({lbl}): {cp}")
-        probe_dir = cp if lbl == "--project" else cp.parent
-        for anc in (probe_dir, *probe_dir.parents):
-            if anc == root_res or not anc.is_relative_to(root_res):
-                break
-            if (anc / "state.db").exists():
-                raise PermissionError(f"--synthetic-test 严禁绕过已存在的 state.db ({anc / 'state.db'})！")
-
-
 def render_edit(
     *,
     project_dir: str | os.PathLike[str],
@@ -2111,7 +1985,6 @@ def render_edit(
     mode: str = "final",
     out_path: str | os.PathLike[str],
     clean_out_path: str | os.PathLike[str] | None = None,
-    synthetic_test: bool = False,
 ) -> dict[str, Any]:
     """Execute full Section 7.8 editorial & finishing pipeline with `state_db.gate` enforcement."""
     if mode not in ("preview", "final"):
@@ -2130,14 +2003,10 @@ def render_edit(
         clean_resolved = _assert_safe_lmv_path(clean_out_path, is_dir=False, label="--clean-out")
         if clean_resolved == out_resolved:
             raise ValueError("--out 与 --clean-out 不能指向同一输出文件")
-    if synthetic_test:
-        _enforce_synthetic_test_guard(p_dir, out_path=out_resolved, clean_out_path=clean_resolved)
     _assert_not_immutable_delivered_master(out_resolved, p_dir)
     if clean_resolved is not None:
         _assert_not_immutable_delivered_master(clean_resolved, p_dir)
-    use_state_db = not synthetic_test
-
-    if use_state_db and not (p_dir / "state.db").is_file():
+    if not (p_dir / "state.db").is_file():
         raise FileNotFoundError(
             f"缺少项目状态库 {p_dir / 'state.db'}（正式与粗剪出片必须通过 state_db.gate 门禁）"
         )
@@ -2152,8 +2021,9 @@ def render_edit(
     if not ej_file.is_file():
         raise FileNotFoundError(f"Missing edit.json: {ej_file}")
 
-    edit_sha = state_db.sha256_file(ej_file)
-    edit = json.loads(ej_file.read_text(encoding="utf-8"))
+    edit_text = ej_file.read_bytes()  # read once: what is rendered, fingerprinted and kept is the same text
+    edit_sha = hashlib.sha256(edit_text).hexdigest()
+    edit = json.loads(edit_text.decode("utf-8-sig"))
 
     # 1. Validate edit.json top-level clock & geometry (Section 7.2 / Appendix F.5)
     if int(edit.get("fps", 0)) != 24 or int(edit.get("sample_rate", 0)) != 48000:
@@ -2182,7 +2052,7 @@ def render_edit(
         raise ValueError(
             f"Master WAV sample count mismatch: edit.json={song_cfg['samples']} != ffprobe={wav_meta['samples']}"
         )
-    expected_total = math.ceil(wav_meta["samples"] / 2000) + tail_frames
+    expected_total = fm.song_frames(wav_meta["samples"]) + tail_frames
     if total_frames != expected_total:
         raise ValueError(
             f"E_TOTAL_FRAMES: total_frames={total_frames} != ceil({wav_meta['samples']}/2000)+{tail_frames}={expected_total}"
@@ -2221,19 +2091,33 @@ def render_edit(
 
     timeline_start = int(clips[0]["out_frame"])
     timeline_end = int(clips[-1]["out_frame"]) + int(clips[-1]["frames"])
-    full_timeline = (timeline_start == 0) and (timeline_end == total_frames)
+    song_end = total_frames - tail_frames  # after it the picture is black, drawn here and not cut from a clip
+    full_timeline = (timeline_start == 0) and (timeline_end == song_end)
+    if timeline_end > song_end:
+        raise ValueError(f"最后一镜比歌长 {timeline_end - song_end} 帧：歌到第 {song_end} 帧完，它到第 {timeline_end} 帧。把 frames 和 map 改短；片尾的黑场不用镜头铺，程序自己画")
     if mode == "final" and not full_timeline:
         raise ValueError(
-            f"Final mode requires clips covering full song timeline [0, {total_frames}), got [{timeline_start}, {timeline_end})"
+            f"成片要从头铺到歌的最后一帧：第 0 到 {song_end} 帧，现在只铺了第 {timeline_start} 到 {timeline_end} 帧"
         )
 
     # 2. Enforce state_db.gate on EVERY clip BEFORE touching frames!
     transition_name = "clip_to_rough_cut" if mode == "preview" else "clip_to_final_edit"
     proj_tier = "internal"
-    if use_state_db:
-        pmeta = state_db.get_project_meta(p_dir)
-        if pmeta is not None:
-            proj_tier = str(pmeta["license_tier"])
+    pmeta = state_db.get_project_meta(p_dir)
+    if pmeta is not None:
+        proj_tier = str(pmeta["license_tier"])
+    import flow
+    film = None
+    step, listen = ("fx" if mode == "final" else "animatic"), lambda: True
+    reel.keep_off([p for p in (out_resolved, clean_resolved) if p is not None], p_dir)
+    if state_db.is_strict(p_dir):
+        film, listen = flow.need(p_dir, step), flow.stop_heard(p_dir)
+        told_song, told_sha = film.recordings["master"]
+        flow.stop_unless(song_disk_sha == told_sha, f"剪辑表里的声音 {song_path.name} 不是歌曲表 song.json 里的母带 {told_song.name}。把 song 换成 {told_song}，指纹写 {told_sha}")
+        strange = [str(c["shot"]) for c in clips if str(c["sha256"]).strip().lower() not in film.clip_shas()]
+        flow.stop_unless(not strange, "；".join(why.text if (why := film.why("clip", s)) else f"{s} 剪进去的不是他选的那一条" for s in strange))
+    else:
+        flow.stop_unless(not (jobs := flow.real_work(str(c["sha256"]).strip().lower() for c in clips)), f"测试区不能剪正式的视频：{'、'.join(jobs)}")
 
     clip_paths: list[Path] = []
     clip_shas: list[str] = []
@@ -2243,28 +2127,22 @@ def render_edit(
         cp = resolve_media_path(str(c["source"]), p_dir)
         if cp.name.lower() == "master.mp4":
             raise ValueError(f"E_FORBIDDEN_MASTER_MP4: 严禁使用 master.mp4 ({cp})，必须使用 candidate.mp4")
-        if not cp.is_file():
-            raise FileNotFoundError(f"Missing clip source file: {cp}")
         c_sha = str(c["sha256"]).strip().lower()
-        disk_c_sha = state_db.sha256_file(cp)
-        if disk_c_sha != c_sha:
-            raise ValueError(
-                f"hash_mismatch: 镜头 {c['shot']} 磁盘哈希 {disk_c_sha[:16]} 与 edit.json {c_sha[:16]} 不符"
+        if not cp.is_file() or state_db.sha256_file(cp) != c_sha:
+            raise ValueError(gone_bad(f"{c['shot']} 选过的视频", cp, f"让他重选 {c['shot']} 的视频，或者重出一条"))
+        ok, reasons, det = state_db.gate(
+            transition_name,
+            p_dir,
+            shot=str(c["shot"]),
+            version=str(c["version"]) if c.get("version") else None,
+            file_path=cp,
+            file_sha256=c_sha,
+        )
+        if not ok:
+            raise PermissionError(
+                f"state_db.gate({transition_name!r}) 拒绝镜头 {c['shot']}: {'; '.join(reasons)}"
             )
-        if use_state_db:
-            ok, reasons, det = state_db.gate(
-                transition_name,
-                p_dir,
-                shot=str(c["shot"]),
-                version=str(c["version"]) if c.get("version") else None,
-                file_path=cp,
-                file_sha256=c_sha,
-            )
-            if not ok:
-                raise PermissionError(
-                    f"state_db.gate({transition_name!r}) 拒绝镜头 {c['shot']}: {'; '.join(reasons)}"
-                )
-            gate_details_by_shot[str(c["shot"])] = det
+        gate_details_by_shot[str(c["shot"])] = det
         clip_paths.append(cp)
         clip_shas.append(c_sha)
 
@@ -2284,6 +2162,8 @@ def render_edit(
     identity_lut_err = 0.0
     if lut_raw:
         lut_path = resolve_media_path(str(lut_raw), p_dir)
+        if not lut_path.is_file():
+            raise FileNotFoundError(f"找不到颜色表 {lut_path}。把文件放回去，或者改 edit.json 里的路径")
         lut_sha = state_db.sha256_file(lut_path)
         lut_size, lut_arr, lut_dmin, lut_dmax = parse_cube_lut(lut_path)
         identity_lut_err = verify_identity_lut(lut_size)
@@ -2293,6 +2173,7 @@ def render_edit(
     gfx_layers: list[_LayerReader] = []
     layer_records: list[dict[str, Any]] = []
     matte_records: list[dict[str, Any]] = []
+    layer_mattes: list[str | None] = []  # per layer: the matte it is seen through
 
     for lyr in edit.get("layers", []):
         for req_k in ("file", "sha256", "out_frame", "frames", "source_in", "alpha", "domain", "blend", "stage", "matte"):
@@ -2311,14 +2192,13 @@ def render_edit(
         )
         expected_l_sha = str(lyr["sha256"]).strip().lower()
         if actual_l_sha != expected_l_sha:
-            raise ValueError(
-                f"Layer hash mismatch for {lyr['file']}: disk={actual_l_sha[:16]} != edit.json={expected_l_sha[:16]}"
-            )
+            raise ValueError(f"图层 {lyr['file']} 和 edit.json 里写的指纹对不上，现在是 {actual_l_sha}。换过图层就把新指纹写进去；没换过就把原来的文件放回去")
         layer_records.append(
             {
                 "path": l_path,
                 "raw": str(lyr["file"]),
                 "sha256": actual_l_sha,
+                "kind": "layer",
                 "stage": str(lyr["stage"]),
                 "source_in": int(lyr["source_in"]),
                 "frames": int(lyr["frames"]),
@@ -2328,6 +2208,7 @@ def render_edit(
             }
         )
 
+        layer_mattes.append(None)
         matte_raw_val = lyr.get("matte")
         if matte_raw_val is not None and str(matte_raw_val).strip():
             m_raw_str = str(matte_raw_val).strip()
@@ -2340,19 +2221,19 @@ def render_edit(
             if expected_m_raw is not None and str(expected_m_raw).strip():
                 expected_m_sha = str(expected_m_raw).strip().lower()
                 if actual_m_sha != expected_m_sha:
-                    raise ValueError(
-                        f"Matte hash mismatch for {m_raw_str}: disk={actual_m_sha[:16]} != edit.json={expected_m_sha[:16]}"
-                    )
+                    raise ValueError(f"遮罩 {m_raw_str} 和 edit.json 里写的指纹对不上，现在是 {actual_m_sha}。换过遮罩就把新指纹写进去；没换过就把原来的文件放回去")
             matte_records.append(
                 {
                     "path": m_path,
                     "raw": m_raw_str,
                     "sha256": actual_m_sha,
+                    "kind": "matte",
                     "is_seq": m_is_seq,
                     "manifest_bytes": m_manifest_bytes,
                     "frame_count": len(m_seq_files),
                 }
             )
+            layer_mattes[-1] = actual_m_sha
 
         reader = _LayerReader(lyr, p_dir, W, H)
         if reader.stage == "composite":
@@ -2362,10 +2243,76 @@ def render_edit(
         else:
             raise ValueError(f"Invalid layer stage={reader.stage!r}")
 
+    # What goes into the picture is settled before a frame is rendered: his choice, of known source, and the cut he agreed to
+    layer_rows = [
+        {
+            "name": Path(str(lyr["file"])).name,
+            "sha256": rec["sha256"],
+            "out_frame": int(lyr["out_frame"]),
+            "frames": int(lyr["frames"]),
+            "stage": str(lyr["stage"]),
+            "source_in": int(lyr["source_in"] or 0),
+            "how": reel.digest([lyr[k] for k in ("source_in", "alpha", "domain", "blend")], matte_sha),
+        }
+        for lyr, rec, matte_sha in zip(edit.get("layers", []), layer_records, layer_mattes)
+    ]
+    made = reel.record(
+        [
+            {
+                "shot": str(c["shot"]),
+                "sha256": c_sha,
+                "out_frame": int(c["out_frame"]),
+                "frames": int(c["frames"]),
+                "used": reel.digest(build_clip_frame_map(c, is_singing=False)),
+                "transition": [str((c.get("transition_out") or {}).get("type", "cut")), int((c.get("transition_out") or {}).get("frames") or 0)],
+            }
+            for c, c_sha in zip(clips, clip_shas)
+        ],
+        total_frames,
+        layer_rows,
+        {
+            "move": [[c.get("move"), c.get("shake")] for c in clips],
+            "match": [c.get("match") for c in clips],
+            "grade": [lut_sha, lut_strength] if lut_sha else None,
+            "finish": [edit.get("finish"), [c.get("shutter_drag") for c in clips]],
+        },
+        [W, H],
+        song_disk_sha,
+    )
+    input_paths = {r["sha256"]: Path(r["raw"]) for r in (*layer_records, *matte_records)} | ({lut_sha: lut_path} if lut_sha else {})
+    graphics_chk, unchecked, _ = reel.unchecked_words(p_dir, layer_rows)
+    stays = [r["name"] for r in layer_rows if r["stage"] == "composite" and ((art := state_db.get_artifact(p_dir, r["sha256"])) or {}).get("kind") in reel.LETTERING]
+    if stays:
+        why = f"{'、'.join(stays)} 是字和图形，剪辑表里的 stage 写成了 composite，会留在没有字的干净版里。改成 graphics；要它留在画面里，就不出干净版（去掉 --clean-out）"
+        if clean_resolved is not None:
+            raise ValueError(why)
+        print(f"提醒：{why}", file=sys.stderr)
+    if film is not None:
+        reel.strangers(film, list(input_paths), input_paths)
+        if mode == "final":
+            rights.need(p_dir, None)
+            reel.no_dummies(film, list(input_paths))
+            reel.compare(film, "master", made)
+            flow.stop_unless(not unchecked, f"{'、'.join(unchecked)} 上的字和图形还没查过，或者没查过关。先跑 LMV.cmd mg --qc，再出成片")
+    song_kept = [{"path": song_path, "sha256": song_disk_sha, "kind": "audio_master", "is_seq": False}]
+    lut_kept = [{"path": lut_path, "sha256": lut_sha, "kind": "lut", "is_seq": False}] if lut_sha else []
+    for rec in (*song_kept, *lut_kept, *layer_records, *matte_records):
+        more: dict[str, Any] = {}
+        place = Path(rec["path"])
+        if rec["is_seq"]:
+            place = _keep(p_dir, rec["sha256"], ".seq.manifest", rec["manifest_bytes"])
+            more = {"is_sequence": True, "sequence_pattern": str(rec["path"]), "source_in": int(rec.get("source_in", 0)), "frame_count": int(rec["frame_count"])}
+        reel.register(p_dir, rec["sha256"], place, rec["kind"], proj_tier, **more)
+    input_shas = list(dict.fromkeys([song_disk_sha, *input_paths]))
+    if film is not None and (missing := reel.unknown(p_dir, input_shas)):
+        raise PermissionError(missing)
+    if film is not None and mode == "final":
+        reel.allowed(p_dir, input_shas)
+
     # 5. Build per-clip frame maps, transition handle requirements & decoded frames
     clip_runtimes: list[dict[str, Any]] = []
     for idx, c in enumerate(clips):
-        is_sing = _is_singing_clip(c, p_dir, use_state_db)
+        is_sing = _is_singing_clip(c, p_dir)
         if is_sing and idx > 0:
             prev_tr = (clips[idx - 1].get("transition_out") or {}).get("type", "cut")
             if prev_tr == "dissolve":
@@ -2407,7 +2354,6 @@ def render_edit(
         if shutter_cfg:
             needed_src |= {max(0, s - 1) for s in list(needed_src)}
 
-        frames_disp, src_count, src_meta = decode_candidate_clip_display_frames(clip_paths[idx], W, H, needed_src)
         motion_sched = build_clip_motion_schedule(c, W, H, fps=24, extra_before=extra_before, extra_after=extra_after)
 
         match_cfg = c.get("match") or {"exposure_ev": 0.0, "gain": [1.0, 1.0, 1.0]}
@@ -2425,9 +2371,8 @@ def render_edit(
                 "out_frame": int(c["out_frame"]),
                 "frames": int(c["frames"]),
                 "ext_map": ext_map,
-                "frames_disp": frames_disp,
-                "src_count": src_count,
-                "src_meta": src_meta,
+                "frames_disp": ClipFrames(clip_paths[idx], W, H, needed_src),
+                "last": int(c["out_frame"]) + max(ext_map),
                 "motion": motion_sched,
                 "mult": mult,
                 "needs_match_rolloff": needs_match_rolloff,
@@ -2532,10 +2477,10 @@ def render_edit(
         n_tr = int(tr_cfg["frames"])
         cut_f = clip_runtimes[idx]["out_frame"] + clip_runtimes[idx]["frames"]
         win_start = cut_f - (n_tr // 2)
-        for step in range(n_tr):
-            tf = win_start + step
+        for k in range(n_tr):
+            tf = win_start + k
             if timeline_start <= tf < timeline_end:
-                u = (step + 0.5) / float(n_tr)
+                u = (k + 0.5) / float(n_tr)
                 transitions_at_frame[tf] = (idx, idx + 1, tr_type, u)
 
     # Forbid output paths colliding with any input file
@@ -2582,10 +2527,19 @@ def render_edit(
     last_lin: np.ndarray | None = None
     last_hot: np.ndarray | None = None
     flash_tracker = _RollingFlashTracker()
+    meant_black, black, stands, before = fm.black_on_purpose(edit), [], [], None
+    if state_db.has_table(p_dir, "policy"):
+        for enc in filter(None, (main_enc, clean_enc)):
+            fm.note(p_dir, "delivering", {"half": str(enc.tmp_path)})  # so that the clean-up can name it, should the power go now
     frame_range = range(0, total_frames) if full_timeline else range(timeline_start, timeline_end)
 
     try:
         for tf in frame_range:
+            if (why := listen()) is not True:
+                raise RuntimeError(f"没有出完，也没有留下文件：{why}")
+            for rt in clip_runtimes:
+                if rt["last"] < tf:
+                    rt["frames_disp"].free()
             if tf in transitions_at_frame:
                 idx_a, idx_b, tr_type, u = transitions_at_frame[tf]
                 rt_a = clip_runtimes[idx_a]
@@ -2648,6 +2602,9 @@ def render_edit(
                     person_matte=gfx_mattes_cur.get(g_idx),
                 )
 
+            if dark(disp) and tf not in meant_black:
+                black.append(tf)
+
             # Step 9c: Preview mode visible watermark ("粗剪，未验收")
             if mode == "preview":
                 disp = burn_preview_watermark(disp, PREVIEW_WATERMARK_TEXT)
@@ -2655,6 +2612,10 @@ def render_edit(
             # Step 10: Luminance-weighted per-frame film grain + 10-bit triangular dither -> ProRes 4444
             disp_grained = apply_film_grain(disp, strength=grain_strength, frame_index=tf, base_seed=7007)
             flash_tracker.update(disp_grained)
+            now = _luma(disp_grained)
+            if before is not None and tf not in meant_black and float(np.mean(np.abs(now - before))) < STILL:
+                stands.append(tf)
+            before = now
             main_enc.write_frame_bytes(rgb_display_to_yuv444p10le_bytes(disp_grained, frame_index=tf))
 
         # Post-render SHA-256 integrity re-check on all layer & matte files/sequences before finalizing
@@ -2671,6 +2632,8 @@ def render_edit(
             if post_m_sha != mrec["sha256"]:
                 raise ValueError(f"Matte {mrec['raw']} modified during render: {post_m_sha[:16]} != {mrec['sha256'][:16]}")
 
+        if film is not None:
+            flow.need(p_dir, step)  # he may have spoken while it ran; closing the file writes over the one that lies there
         main_enc.close()
         if clean_enc is not None:
             clean_enc.close()
@@ -2684,198 +2647,54 @@ def render_edit(
     clean_sha = state_db.sha256_file(clean_resolved) if clean_resolved is not None else None
     max_flashes_1s = flash_tracker.max_flashes_per_sec()
 
-    # Register output artifact(s) in state.db so lineage & preview-watermark lock are enforced
-    if use_state_db:
-        parent_shas: list[str] = []
+    parent_shas = list(dict.fromkeys([*clip_shas, edit_sha, *input_shas]))
 
-        def _add_parent(s_val: str) -> None:
-            if s_val not in parent_shas:
-                parent_shas.append(s_val)
+    # Compute honest 4-key POST_HARD_CHECKS_16_4 statuses (MAJOR-R2-6 / Hard Rule 22)
+    timeline_chk = "通过" if full_timeline else "未检查"
+    if full_timeline and render_count >= 2:
+        flash_chk = "通过" if max_flashes_1s <= 2 else "失败"
+    else:
+        flash_chk = "未检查"
 
-        for csha in clip_shas:
-            _add_parent(csha)
+    if comp_layers:
+        composite_chk = "通过" if worst_exterior_codes <= 1.0 else "失败"
+    else:
+        composite_chk = "不适用"
 
-        # Ensure edit.json exists in artifacts without laundering existing rows
-        if state_db.get_artifact(p_dir, edit_sha) is None:
-            state_db.register_artifact(
-                p_dir,
-                path=ej_file,
-                kind="edit_json",
-                sha256=edit_sha,
-                is_trial=False,
-                license_tier=proj_tier,
-                recorded_by="post.py",
-            )
-        _add_parent(edit_sha)
+    post_hard_checks_16_4: dict[str, str] = {
+        "timeline": timeline_chk,
+        "flash": flash_chk,
+        "graphics": graphics_chk,
+        "composite": composite_chk,
+    }
 
-        # NEVER auto-launder unknown external audio_master, lut, layer, or matte as license_tier='release'!
-        if state_db.get_artifact(p_dir, song_disk_sha) is None:
-            song_tier, song_meta = _resolve_unregistered_input_provenance(
-                p_dir,
-                song_path,
-                song_disk_sha,
-                kind="audio_master",
-                proj_tier=proj_tier,
-            )
-            state_db.register_artifact(
-                p_dir,
-                path=song_path,
-                kind="audio_master",
-                sha256=song_disk_sha,
-                is_trial=False,
-                license_tier=song_tier,
-                metadata=song_meta,
-                recorded_by="post.py",
-            )
-        _add_parent(song_disk_sha)
-
-        if lut_path is not None and lut_sha is not None:
-            if state_db.get_artifact(p_dir, lut_sha) is None:
-                lut_tier, lut_meta = _resolve_unregistered_input_provenance(
-                    p_dir,
-                    lut_path,
-                    lut_sha,
-                    kind="lut",
-                    proj_tier=proj_tier,
-                )
-                state_db.register_artifact(
-                    p_dir,
-                    path=lut_path,
-                    kind="lut",
-                    sha256=lut_sha,
-                    is_trial=False,
-                    license_tier=lut_tier,
-                    metadata=lut_meta,
-                    recorded_by="post.py",
-                )
-            _add_parent(lut_sha)
-
-        for lrec in layer_records:
-            lsha = str(lrec["sha256"])
-            if state_db.get_artifact(p_dir, lsha) is None:
-                l_tier, l_meta = _resolve_unregistered_input_provenance(
-                    p_dir,
-                    Path(lrec["path"]),
-                    lsha,
-                    kind="layer",
-                    proj_tier=proj_tier,
-                )
-                if lrec["is_seq"]:
-                    assert lrec["manifest_bytes"] is not None
-                    reg_l_path = _write_sequence_manifest_file(p_dir, lsha, lrec["manifest_bytes"])
-                    seq_l_meta = {
-                        "is_sequence": True,
-                        "sequence_pattern": str(lrec["path"]),
-                        "source_in": int(lrec["source_in"]),
-                        "frame_count": int(lrec["frame_count"]),
-                    }
-                else:
-                    reg_l_path = Path(lrec["path"])
-                    seq_l_meta = {}
-                state_db.register_artifact(
-                    p_dir,
-                    path=reg_l_path,
-                    kind="layer",
-                    sha256=lsha,
-                    is_trial=False,
-                    license_tier=l_tier,
-                    metadata={**seq_l_meta, **l_meta},
-                    recorded_by="post.py",
-                )
-            _add_parent(lsha)
-
-        for mrec in matte_records:
-            msha = str(mrec["sha256"])
-            if state_db.get_artifact(p_dir, msha) is None:
-                m_tier, m_meta = _resolve_unregistered_input_provenance(
-                    p_dir,
-                    Path(mrec["path"]),
-                    msha,
-                    kind="matte",
-                    proj_tier=proj_tier,
-                )
-                if mrec["is_seq"]:
-                    assert mrec["manifest_bytes"] is not None
-                    reg_m_path = _write_sequence_manifest_file(p_dir, msha, mrec["manifest_bytes"])
-                    seq_m_meta = {
-                        "is_sequence": True,
-                        "sequence_pattern": str(mrec["path"]),
-                        "frame_count": int(mrec["frame_count"]),
-                    }
-                else:
-                    reg_m_path = Path(mrec["path"])
-                    seq_m_meta = {}
-                state_db.register_artifact(
-                    p_dir,
-                    path=reg_m_path,
-                    kind="matte",
-                    sha256=msha,
-                    is_trial=False,
-                    license_tier=m_tier,
-                    metadata={**seq_m_meta, **m_meta},
-                    recorded_by="post.py",
-                )
-            _add_parent(msha)
-
-        # Compute honest 4-key POST_HARD_CHECKS_16_4 statuses (MAJOR-R2-6 / Hard Rule 22)
-        timeline_chk = "通过" if full_timeline else "未检查"
-        if full_timeline and render_count >= 2:
-            flash_chk = "通过" if max_flashes_1s <= 2 else "失败"
-        else:
-            flash_chk = "未检查"
-
-        if comp_layers:
-            composite_chk = "通过" if worst_exterior_codes <= 1.0 else "失败"
-        else:
-            composite_chk = "不适用"
-
-        if not gfx_layers:
-            graphics_chk = "不适用"
-        else:
-            graphics_chk = "未检查"
-            gfx_layer_shas = [str(r["sha256"]) for r in layer_records if r["stage"] == "graphics"]
-            if gfx_layer_shas:
-                conn_g = state_db.connect(p_dir, init_schema=False)
-                try:
-                    gfx_verdicts: list[str] = []
-                    for gsha in gfx_layer_shas:
-                        grow = conn_g.execute(
-                            "SELECT hard_checks_json FROM version_states WHERE file_sha256 = ? ORDER BY id DESC LIMIT 1;",
-                            (gsha,),
-                        ).fetchone()
-                        if grow is None:
-                            gfx_verdicts.append("未检查")
-                        else:
-                            try:
-                                ghm = json.loads(grow["hard_checks_json"] or "{}")
-                            except ValueError:
-                                ghm = {}
-                            gfx_verdicts.append(str(ghm.get("graphics", "未检查")))
-                    if any(state_db._is_explicit_fail_check(v) for v in gfx_verdicts):
-                        graphics_chk = "失败"
-                    elif all(state_db._is_check_passed(v) for v in gfx_verdicts):
-                        graphics_chk = "通过"
-                finally:
-                    conn_g.close()
-
-        post_hard_checks_16_4: dict[str, str] = {
-            "timeline": timeline_chk,
-            "flash": flash_chk,
-            "graphics": graphics_chk,
-            "composite": composite_chk,
-        }
-
-        is_preview = mode == "preview"
-        master_meta: dict[str, Any] = {
-            "mode": mode,
-            "is_preview_watermark": is_preview,
-            "watermark_text": PREVIEW_WATERMARK_TEXT if is_preview else None,
-            "edit_sha256": edit_sha,
-            "clean_master_sha256": clean_sha,
-            "total_frames": render_count,
-            "max_flashes_per_sec": max_flashes_1s,
-            "worst_exterior_codes_10bit": round(worst_exterior_codes, 5),
-        }
+    is_preview = mode == "preview"
+    master_meta: dict[str, Any] = {
+        "mode": mode,
+        "is_preview_watermark": is_preview,
+        "watermark_text": PREVIEW_WATERMARK_TEXT if is_preview else None,
+        "edit_sha256": edit_sha,
+        "clean_master_sha256": clean_sha,
+        "total_frames": render_count,
+        "bare": [r for r in ([0, timeline_start], [timeline_end, song_end]) if r[0] < r[1]],
+        "black": [[_shot_at(clips, a), a, b] for a, b in _runs(black)],
+        "stands": [[_shot_at(clips, a), a - 1, b] for a, b in _runs(stands) if b - a >= STILL_FRAMES],
+        "max_flashes_per_sec": max_flashes_1s,
+        "worst_exterior_codes_10bit": round(worst_exterior_codes, 5),
+        **made,
+    }
+    # The film, its edit list, its clean copy and what was checked belong together: a power cut between them would leave a film nobody can judge.
+    # The edit list is kept as it was: the user may be watching this film while edit.json already holds the next version.
+    with state_db.transaction(p_dir):
+        state_db.register_artifact(
+            p_dir,
+            path=_keep(p_dir, edit_sha, ".edit.json", edit_text),
+            kind="edit_json",
+            sha256=edit_sha,
+            is_trial=False,
+            license_tier=proj_tier,
+            recorded_by="post.py",
+        )
         state_db.register_artifact(
             p_dir,
             path=out_resolved,
@@ -2941,7 +2760,7 @@ def render_edit(
 def build_arg_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="post.py",
-        description="LMV 7.0 Float32 Linear-Light Editorial & Finishing Engine (Section 7.8)",
+        description="LMV Float32 Linear-Light Editorial & Finishing Engine (Section 7.8)",
     )
     ap.add_argument("--project", required=True, help="Project directory containing state.db / edit.json")
     ap.add_argument("--edit", default=None, help="Path to edit.json (default: <project>/edit.json)")
@@ -2953,11 +2772,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument("--out", required=True, help="Output ProRes 4444 archive/preview MOV path")
     ap.add_argument("--clean-out", default=None, help="Optional clean master ProRes 4444 MOV (before graphics)")
-    ap.add_argument(
-        "--synthetic-test",
-        action="store_true",
-        help="Isolated unit-test flag (strictly refused on projects/ or existing state.db!)",
-    )
     ap.add_argument("--json", action="store_true", help="Emit structured JSON summary to stdout")
     return ap
 
@@ -2972,7 +2786,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             mode=args.mode,
             out_path=args.out,
             clean_out_path=args.clean_out,
-            synthetic_test=bool(args.synthetic_test),
         )
     except (ValueError, PermissionError, FileNotFoundError, RuntimeError, OSError) as exc:
         print(f"LMV post stopped | {exc}", file=sys.stderr)

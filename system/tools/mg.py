@@ -1,4 +1,4 @@
-"""LMV 7.0 OpenFilm 0.2.7/0.5.x motion-graphics runner, overrides guard, AE signature gate, and 8.10 layer QC.
+"""LMV OpenFilm 0.2.7/0.5.x motion-graphics runner, overrides guard, AE signature gate, and 8.10 layer QC.
 
 Strictly workspace isolated (`<LMV>\\var\\openfilm\\*`), UTF-8 no BOM, LF, Python 3.12+.
 Exposes `def main(argv=None) -> int:`.
@@ -17,6 +17,7 @@ import argparse
 import ctypes
 from ctypes import wintypes as w
 from html.parser import HTMLParser
+import hashlib
 import json
 import math
 import os
@@ -27,6 +28,7 @@ import struct
 import subprocess as sp
 import sys
 from typing import Any, Mapping, Sequence
+from urllib.parse import unquote
 
 TOOLS_DIR = Path(__file__).resolve().parent
 DEFAULT_ROOT = TOOLS_DIR.parent.parent
@@ -184,7 +186,7 @@ def _resolve_safe_project_dir(
     if not raw or "\x00" in raw:
         raise ValueError("--project 不能为空")
     norm_raw = raw[4:] if raw.startswith("\\\\?\\") else raw
-    if re.match(r"^[cCeEfF]:", norm_raw):
+    if norm_raw[:2].upper() in site_policy.DRIVES:
         raise ValueError(f"硬规则 19 拦截: --project 禁止指向 受保护的盘 ({raw!r})")
     if any(seg == ".." for seg in re.split(r"[\\/]+", norm_raw)):
         raise ValueError(f"路径穿越拦截: --project 禁止包含 '..' ({raw!r})")
@@ -588,6 +590,34 @@ def build_render_plan(
     }
 
 
+_NAMED = re.compile(r"""["'(=\s]([^"'()<>\s]+\.(?:png|jpe?g|webp|gif|bmp|avif|tiff?|mp4|mov|webm|mkv|svg|ttf|otf|ttc|woff2?|glb|gltf|lottie|json))(?=["')?#\s])""", re.IGNORECASE)
+
+
+def pictures_of(page: Path, out: Path) -> tuple[dict[str, Path], dict[str, Path]]:
+    """{fingerprint: file} of the pictures, videos, fonts, drawings and models a page of graphics shows, and of those that only lie in its folder. Shown is what its
+    texts name, wherever it lies, and everything in a subfolder they name: a script may put the file names together."""
+    import film as fm
+    import reel
+    inside = [p.resolve() for p in page.rglob("*") if p.is_file() and not any(part.startswith(".") for part in p.relative_to(page).parts)]
+    texts = {p: p.read_text("utf-8", "replace") for p in inside if p.suffix.lower() in (".html", ".htm", ".css", ".js", ".mjs", ".json", ".svg") and p.stat().st_size < 4 << 20}
+    def part(p: Path) -> bool:
+        if p.suffix.lower() != ".json":
+            return p.suffix.lower() in (*reel.MEDIA, *reel.LICENSED)
+        try:  # words and times are ours; a drawn animation (Lottie) is somebody's work
+            drawn = json.loads(texts.get(p) or p.read_text("utf-8-sig"))
+        except ValueError:
+            return False
+        return isinstance(drawn, dict) and "layers" in drawn and "fr" in drawn
+    said, lying = "\n".join(texts.values()), {p for p in inside if part(p)}
+    shown = {p for p in lying if p.name in said or p.parent != page and f"{p.parent.name}/" in said}
+    for text, body in texts.items():
+        for name in _NAMED.findall(body):
+            named = Path(unquote(name.removeprefix("file:///")))
+            shown |= {p.resolve() for p in (named if named.is_absolute() else text.parent / named, page / named) if p.is_file() and part(p)}
+    prints = lambda files: {fm.sha(p): p for p in sorted(files - {out.resolve()})}
+    return prints(shown), prints(lying - shown)
+
+
 def render_project(
     project_dir: str | os.PathLike[str],
     out_mov: str | os.PathLike[str],
@@ -601,11 +631,14 @@ def render_project(
 ) -> dict[str, Any]:
     """Execute OpenFilm transparent render (+ optional A17 192->24 fps motion blur) inside Job Object."""
     root_path = Path(root).resolve()
-    lmv_proj_dir = (
-        _resolve_safe_project_dir(lmv_project, root=root_path)
-        if (lmv_project is not None and str(lmv_project).strip())
-        else None
-    )
+    import flow
+    import reel
+    from film import Film
+    film = reel.film_of(lmv_project, Path(out_mov), Path(project_dir))
+    listen = lambda: True
+    if state_db.is_strict(film):
+        flow.house_rules(film)
+        listen = flow.stop_heard(film)
     job_proc.system_resources(root_path, enforce=True)
     proj = _assert_safe_write_path(project_dir, root=root_path, is_dir=True, context="openfilm_project_dir")
     out_path = _assert_safe_write_path(out_mov, root=root_path, is_dir=False, context="openfilm_out_mov")
@@ -622,6 +655,12 @@ def render_project(
     )
     if not plan["openfilm_found"]:
         raise RuntimeError("未在本机找到 OpenFilm 可执行程序")
+
+    reel.keep_off([out_path], film)
+    shown, lying = pictures_of(proj, out_path)
+    made_of = reel.taken_in(film, shown)
+    if state_db.is_strict(film):
+        reel.strangers(Film(film), list(lying), lying)
 
     # Prevent OpenFilm 0.2.7 CLI from attempting to launch Studio GUI on first render
     if (proj / "film.html").is_file():
@@ -650,7 +689,10 @@ def render_project(
                 env=env,
                 log_file=log_file,
                 timeout=timeout,
+                poll_fn=listen,
             )
+            if res.stop_reason:
+                raise RuntimeError(f"图形没渲完：{res.stop_reason}")
             step_results.append({"stage": step["stage"], "returncode": res.returncode, "elapsed_s": res.elapsed_s})
             if res.returncode != 0:
                 log_txt = log_file.read_text(encoding="utf-8", errors="replace") if log_file.is_file() else ""
@@ -664,36 +706,16 @@ def render_project(
             except OSError:
                 pass
 
-    registered = False
-    out_sha: str | None = None
-    if out_path.is_file() and state_db is not None:
-        out_sha = state_db.sha256_file(out_path)
-        if lmv_proj_dir is not None and state_db._db_exists(lmv_proj_dir):
-            proj_tier = _project_db_tier(lmv_proj_dir)
-            state_db.register_artifact(
-                lmv_proj_dir,
-                path=out_path,
-                kind="graphics_mov",
-                sha256=out_sha,
-                is_trial=False,
-                license_tier=proj_tier,
-                metadata={
-                    "tool": "mg.py",
-                    "openfilm_version": str(plan["openfilm_version"]),
-                    "fps": int(fps),
-                    "motion_blur": bool(motion_blur),
-                    "release_ok": "可",
-                    "role": "production",
-                },
-                recorded_by="mg.py",
-            )
-            registered = True
+    if not out_path.is_file():
+        raise RuntimeError(f"OpenFilm 说渲完了，可是没有这个文件：{out_path}")
+    out_sha = reel.book(film, out_path, "graphics_mov", "mg.py", parents=made_of, tool="mg.py", openfilm_version=str(plan["openfilm_version"]), fps=int(fps), motion_blur=bool(motion_blur))
 
     return {
         "ok": True,
         "out_mov": str(out_path),
-        **({"sha256": out_sha} if out_sha else {}),
-        "registered_in_state_db": registered,
+        "sha256": out_sha,
+        "registered_in_state_db": True,
+        "project": film.name,
         "fps": int(fps),
         "motion_blur": bool(motion_blur),
         "openfilm_version": plan["openfilm_version"],
@@ -1205,11 +1227,60 @@ def check_render_determinism(
     )
 
 
+LANGS = ("ko", "zh", "en")
+
+
+def words_of(lyrics: Path, out_frame: int, frames: int, langs: Sequence[str]) -> str:
+    """A fingerprint of the words, with their times, that belong into a layer at this place of the song; '' when the file is gone."""
+    try:
+        cues, errors = _layer_cues(json.loads(lyrics.read_text("utf-8-sig")), out_frame, frames, 24.0, langs)
+    except (OSError, ValueError):
+        return ""
+    return hashlib.sha256(json.dumps([[c["start"], c["until"], c["words"]] for c in cues] + errors, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def _layer_cues(lyrics: Any, out_frame: int, frames: int, fps: float, langs: Sequence[str]) -> tuple[list[dict[str, Any]], list[str]]:
+    """The lyric lines this layer has to show, with `from`, `until` (frames of the layer) and `words`, and what is wrong.
+
+    There is one lyric file, the one the subtitles are made from: times count in the song, words stand in ko/zh/en or in
+    `text`. A check that found nothing to check has not passed, so a file without a line for this layer is an error."""
+    rows = lyrics if isinstance(lyrics, list) else lyrics.get("cues") if isinstance(lyrics, dict) else None
+    if not isinstance(rows, list) or not rows:
+        return [], ["歌词文件里没有 cues 这一栏，或者一句也没有，等于没查"]
+    cues, errors = [], []
+    for n, row in enumerate(rows, 1):
+        start, until = (
+            row[f"{key}_frame"] / fps if f"{key}_frame" in row else row.get(key, row.get(f"{key}_s")) for key in ("start", "end")
+        )
+        if start is None or until is None:
+            errors.append(f"歌词第 {n} 句没写从几秒到几秒")
+            continue
+        first = round(float(start) * fps) - out_frame
+        last = max(first + 1, round(float(until) * fps) - out_frame)
+        # A line at the edge belongs to the layer that holds most of it: neighbours meet within a frame or two.
+        if 2 * (min(last, frames) - max(first, 0)) < last - first:
+            continue
+        said = " ".join(str(row[k]).strip() for k in ("text", *langs) if str(row.get(k) or "").strip())
+        if not said and not row.get("decorative"):
+            errors.append(f"歌词第 {n} 句在这一层里，可是没写词")
+        cues.append({**row, "start": float(start), "from": first, "until": last, "words": said})
+    if not cues:
+        errors.append(f"这一层从歌的第 {out_frame} 帧起，共 {frames} 帧，歌词文件里没有一句落在里面。看看 --out-frame 写对没有")
+    return cues, errors
+
+
+ONSET_FRAMES = 2  # the word may land this far off the voice, and the first frame of a fade is still empty
+UNREAD = "未检查：brand.json 的 fonts 里没有一种字体写了 font_file，缺字没法查，这一层不算查过"
+
+
 def qc_layer(
     mov_path: str | os.PathLike[str],
     expected_frames: int,
     *,
+    out_frame: int = 0,
+    langs: Sequence[str] = LANGS,
     lyrics_json: str | os.PathLike[str] | Mapping[str, Any] | None = None,
+    words: str | None = None,
     face_track_json: str | os.PathLike[str] | Mapping[str, Any] | Sequence[Any] | None = None,
     brand_json: str | os.PathLike[str] | Mapping[str, Any] | None = None,
     base_frame: np.ndarray | None = None,
@@ -1295,27 +1366,31 @@ def qc_layer(
     missing_glyphs: list[str] = []
 
     decorative_frames: set[int] = set()
-    if isinstance(lyrics_data, dict) and isinstance(lyrics_data.get("cues"), list):
-        cues = lyrics_data["cues"]
+    glyphs_checked = False
+    if lyrics_data is not None:
+        cues, lyric_errors = _layer_cues(lyrics_data, out_frame, int(expected_frames), fps, langs)
+        errors.extend(lyric_errors)
         expected_active: set[int] = set()
         expected_hide_check: set[int] = set()
-        all_starts: set[int] = set()
+        # `end` in the lyric file is where the singing ends. The words may stand a moment longer and then take their time to go (manual 09, rule 5.3).
+        rules = (brand_data.get("typography") or {}) if isinstance(brand_data, dict) else {}
+        leave = math.ceil((float(rules.get("post_syllable_hold_max_s", 0.25)) + max(rules.get("exit_duration_s") or [0.3])) * fps)
+        all_starts = sorted({c["from"] for c in cues})
 
         for c in cues:
-            t0 = float(c.get("start", c.get("t", 0.0)))
-            t1 = float(c.get("end", t0 + float(c.get("duration", 1.0))))
-            f0 = int(c["start_frame"]) if "start_frame" in c else int(round(t0 * fps))
-            f1 = int(c["end_frame"]) if "end_frame" in c else max(f0 + 1, int(round((t1 - 0.001 + 0.001) * fps)))
-            all_starts.add(f0)
-            for f in range(max(0, f0), min(actual_frames, f1)):
+            f0, f1 = c["from"], c["until"]
+            for f in range(max(0, min(f0 + ONSET_FRAMES, f1 - 1)), min(actual_frames, f1)):
                 expected_active.add(f)
-                if c.get("decorative"):
-                    decorative_frames.add(f)
-            if 0 <= f1 < actual_frames:
-                expected_hide_check.add(f1)
+            if c.get("decorative"):
+                decorative_frames.update(range(max(0, f0), min(actual_frames, f1)))
+            gone = min([f1 + leave, *(s for s in all_starts if s > f0)])
+            if gone in all_starts and gone - f1 >= math.ceil(0.4 * fps):  # with that much room between two lines the first is gone before the next comes
+                gone -= 1
+            if 0 <= gone < actual_frames:
+                expected_hide_check.add(gone)
 
             if "vocal_onset_s" in c:
-                diff_f = abs(t0 - float(c["vocal_onset_s"])) * fps
+                diff_f = abs(c["start"] - float(c["vocal_onset_s"])) * fps
                 word_onset_offsets_frames.append({"id": c.get("id"), "offset_frames": round(diff_f, 3)})
                 if diff_f > 2.0 + 1e-6:
                     errors.append(f"词落位与人声起点偏差超过 2 帧: cue={c.get('id')}, diff={diff_f:.2f}f")
@@ -1327,20 +1402,26 @@ def qc_layer(
             if f not in expected_active and f not in all_starts and alpha_per_frame[f] > visible_thresh:
                 lingering_frames_after_exit.append(f)
 
-        font_file = lyrics_data.get("font_path") or (
-            (brand_data or {}).get("fonts", {}).get("primary", {}).get("font_file")
-            if isinstance(brand_data, dict)
-            else None
-        )
-        if font_file:
-            fp = Path(font_file) if Path(font_file).is_absolute() else (root_path / font_file)
-            if fp.is_file():
-                all_txt = "".join(str(c.get("text", "")) for c in cues)
-                missing_glyphs = _check_ttf_missing_glyphs(fp, all_txt)
-                if missing_glyphs:
-                    errors.append(f"字体缺字 ({len(missing_glyphs)} 个): {missing_glyphs}")
+        wanted = "".join(c["words"] for c in cues)
     else:
-        # Without lyrics.json: detect empty layer or multi-worker frame dropouts (<6 blank frames between active spans)
+        wanted = words or ""
+    if wanted.strip():
+        fonts = (brand_data.get("fonts") or {}).values() if isinstance(brand_data, dict) else ()
+        named = [root_path / f["font_file"] for f in fonts if f.get("font_file")]  # joining keeps an absolute path as it is
+        if isinstance(lyrics_data, dict) and lyrics_data.get("font_path"):
+            named = [root_path / lyrics_data["font_path"]]
+        absent = [str(p) for p in named if not p.is_file()]
+        if absent:
+            errors.append(f"字体文件不在，缺字没法查：{absent}")
+        elif named:
+            glyphs_checked = True
+            missing_glyphs = sorted(set(wanted))
+            for font in named:  # a character is missing when none of the fonts has it
+                missing_glyphs = _check_ttf_missing_glyphs(font, "".join(missing_glyphs))
+            if missing_glyphs:
+                errors.append(f"字体缺字 ({len(missing_glyphs)} 个): {missing_glyphs}")
+    if lyrics_data is None:
+        # Without a lyric file: detect empty layer or multi-worker frame dropouts (<6 blank frames between active spans)
         vis_indices = [i for i in range(actual_frames) if alpha_per_frame[i] > visible_thresh]
         if actual_frames > 1 and not vis_indices:
             unexpected_blank_frames = list(range(max(1, actual_frames - 1)))
@@ -1353,7 +1434,7 @@ def qc_layer(
     if unexpected_blank_frames:
         errors.append(f"发现异常空白漏帧 ({len(unexpected_blank_frames)} 帧): {unexpected_blank_frames[:12]}")
     if lingering_frames_after_exit:
-        errors.append(f"唱完退场后下一帧仍有残留像素: {lingering_frames_after_exit[:12]}")
+        errors.append(f"唱完该退场了，字还残留在画面上: {lingering_frames_after_exit[:12]}（尾音后最多留 0.25 秒，再用 0.3 秒退完，下一句出来以前要走干净）")
 
     # 5. Safe-zone & face-box avoidance checks
     is_vertical = height > width
@@ -1410,6 +1491,8 @@ def qc_layer(
         )
 
     ok = len(errors) == 0
+    glyphs = "查过" if glyphs_checked else UNREAD if wanted.strip() else "未检查：没告诉我层上写了什么字。有字就加 --lyrics 或者 --words"
+    verdict = "失败" if not ok else "未检查" if wanted.strip() and not glyphs_checked else "通过"
     recorded_vs = False
     mov_sha: str | None = None
     if lmv_proj_dir is not None and state_db is not None and state_db._db_exists(lmv_proj_dir):
@@ -1423,12 +1506,8 @@ def qc_layer(
                 sha256=mov_sha,
                 is_trial=False,
                 license_tier=proj_tier,
-                metadata={
-                    "tool": "mg.py",
-                    "bt709_tags_ok": bt709_ok,
-                    "release_ok": "可",
-                    "role": "production",
-                },
+                # Only what --render made is known to be clean; a file merely brought here to be checked keeps an unknown origin.
+                metadata={"tool": "mg.py --qc", "bt709_tags_ok": bt709_ok, "release_ok": "待核", "role": "production", "unknown_lineage": True},
                 recorded_by="mg.py",
             )
         shot_id = str(shot or "GRAPHICS").strip() or "GRAPHICS"
@@ -1440,9 +1519,14 @@ def qc_layer(
             file_sha256=mov_sha,
             file_path=p,
             execution="成功" if ok else "失败",
-            hard_checks={"graphics": "通过" if ok else "失败"},
+            hard_checks={"graphics": verdict},
             recorded_by="mg.py",
         )
+        if state_db.has_table(lmv_proj_dir, "policy"):  # what the verdict was given for: other words, or another place, and it counts for nothing
+            named = Path(lyrics_json).resolve() if isinstance(lyrics_json, (str, os.PathLike)) else None
+            import film as fm
+            fm.note(lmv_proj_dir, "lettering", {"sha256": mov_sha, "lyrics": str(named or ""), "out_frame": out_frame, "frames": int(expected_frames), "langs": list(langs),
+                                                "words": words_of(named, out_frame, int(expected_frames), langs) if named else "", "verdict": verdict, "glyphs": glyphs})
         recorded_vs = True
 
     return QCResult(
@@ -1467,6 +1551,7 @@ def qc_layer(
         face_avoidance_ok=len(face_overlap_frames) == 0,
         face_overlap_frames=face_overlap_frames,
         missing_glyphs=missing_glyphs,
+        missing_glyphs_check=glyphs,
         word_onset_offsets=word_onset_offsets_frames,
         halo_check=halo_report,
         human_art_watched="未看",
@@ -1619,7 +1704,7 @@ def check_ae_signature(
 def main(argv: Sequence[str] | None = None) -> int:
     os.environ.update(job_proc.temp_env(DEFAULT_ROOT))
     os.environ["PIP_CACHE_DIR"] = str(DEFAULT_ROOT / "var" / "cache" / "pip")
-    ap = argparse.ArgumentParser(description="LMV 7.0 OpenFilm 动态图形包装器与 8.10 透明层验收")
+    ap = argparse.ArgumentParser(description="LMV OpenFilm 动态图形包装器与 8.10 透明层验收")
     ap.add_argument("--render", type=Path, help="渲染指定的 OpenFilm 项目目录")
     ap.add_argument("--downsample-192", type=Path, help="将 192 fps 直通透明层按 A17 预乘半帧快门合成为 24 fps")
     ap.add_argument("--out", type=Path, help="输出 ProRes 4444 .mov 路径")
@@ -1629,10 +1714,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="仅打印隔离环境变量与渲染命令计划，不启动渲染")
     ap.add_argument("--qc", type=Path, help="对透明图形层 .mov 执行 8.10 验收检查")
     ap.add_argument("--expected-frames", type=int, help="--qc 预期精确总帧数")
-    ap.add_argument("--lyrics", type=Path, help="可选 lyrics.json 路径")
+    ap.add_argument("--lyrics", type=Path, help="歌词文件，和出字幕用同一份：projects\\片子\\plan\\song.json，时间按整首歌算")
+    ap.add_argument("--words", help="不是歌词的字（歌名、标题）：层上写的是什么，查缺字用，要和 --brand 一起写")
+    ap.add_argument("--out-frame", type=int, help="这一层从歌的第几帧开始，和 edit.json 里写的一样；给了 --lyrics 就必须写")
+    ap.add_argument("--langs", default=",".join(LANGS), help="这一层上写了哪几种文字，用逗号隔开，查缺字用（默认 ko,zh,en）")
     ap.add_argument("--face-track", type=Path, help="可选 track.json 人脸避让路径")
     ap.add_argument("--brand", type=Path, help="可选 brand.json 安全区与字体配置路径")
-    ap.add_argument("--project", type=str, default=None, help="可选项目名或目录（若该项目已存在 state.db，自动登记 graphics_mov 与 8.10 质检结果）")
+    ap.add_argument("--project", type=str, default=None, help="片子的文件夹名；东西放在片子的文件夹里可以不写。渲出来的和查过的都登记在它名下")
     ap.add_argument("--shot", type=str, default="GRAPHICS", help="可选图层镜头/槽位编号（默认 GRAPHICS）")
     ap.add_argument("--determinism", nargs=2, type=Path, metavar=("MOV_A", "MOV_B"), help="比对两次渲染逐像素一致性")
     ap.add_argument("--verify-overrides", nargs=2, type=Path, metavar=("BEFORE_HTML", "AFTER_HTML"), help="校验 Studio overrides 与 DOM id 未被破坏")
@@ -1669,7 +1757,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.downsample_192:
             if not args.out:
                 raise ValueError("--downsample-192 需要同时指定 --out <mov>")
-            dst = downsample_192_to_24_half_shutter(args.downsample_192, args.out, fps=args.fps)
+            import film as fm
+            import reel
+            film, source = reel.film_of(args.project, args.out), args.downsample_192.resolve()
+            reel.keep_off([args.out], film)
+            strict = state_db.is_strict(film)
+            if strict:
+                import flow
+                flow.house_rules(film)
+            made_of = reel.taken_in(film, {fm.sha(source): source})
+            dst = downsample_192_to_24_half_shutter(source, args.out, fps=args.fps)
+            if strict:
+                flow.house_rules(film)  # he may have called a stop while it ran: then the layer is not filed
+            reel.book(film, dst, "graphics_mov", "mg.py", parents=made_of, tool="mg.py --downsample-192")
             print(json.dumps({"ok": True, "out_mov": str(dst)}, ensure_ascii=False))
             return 0
 
@@ -1701,16 +1801,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.qc:
             if args.expected_frames is None:
                 raise ValueError("--qc 需要指定 --expected-frames <N>")
+            if args.lyrics and args.out_frame is None:
+                raise ValueError("给了歌词就要写 --out-frame：这一层从歌的第几帧开始，从头开始就写 0")
+            import reel
+            named = args.project or reel.home_of(args.qc)
+            if not named:
+                print('这个文件不在哪部片子的文件夹里，只查不记账。要记就写 --project 片子的文件夹名', file=sys.stderr)
             res = qc_layer(
                 args.qc,
                 args.expected_frames,
+                out_frame=args.out_frame or 0,
+                langs=[part.strip().lower() for part in args.langs.split(",") if part.strip()],
                 lyrics_json=args.lyrics,
+                words=args.words,
                 face_track_json=args.face_track,
                 brand_json=args.brand,
-                project=args.project,
+                project=reel.film_of(args.project, args.qc) if named else None,  # a check nobody wrote down counts for nothing later
                 shot=args.shot,
             )
             print(json.dumps(dict(res), ensure_ascii=False, indent=2))
+            if res.ok and res.missing_glyphs_check == UNREAD:
+                print(f"mg | {UNREAD}。从 <LMV> 数起写，或者写完整路径", file=sys.stderr)
+                return 2
             return 0 if res.ok else 2
 
         ap.print_help()

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import json
 import math
@@ -15,7 +16,7 @@ sys.path[:0] = [str(BASE), str(BASE.parent / 'qc/lib312')]
 
 import job_proc  # noqa: E402
 import lmv  # noqa: E402
-from lmv import ROOT, DB, asset, read, require, sha, path_id  # noqa: E402
+from lmv import ROOT, DB, asset, read, require, sha, path_id, tier_of  # noqa: E402
 import identity_eval  # noqa: E402
 import state_db  # noqa: E402
 
@@ -744,7 +745,7 @@ def main(argv: list[str] | None = None) -> int:
         description='CPU 检查 CHR-A01 连续性与 5.3 三档身份判定（不存人脸向量，approval 恒为 False）'
     )
     ap.add_argument('jobs', nargs='+')
-    ap.add_argument('--license-tier', choices=['internal', 'release'], default='internal')
+    ap.add_argument('--license-tier', choices=['internal', 'release'], help='不写就按这部片子给谁看')
     ap.add_argument(
         '--pose',
         choices=['frontal', 'profile', 'turn', 'tilt_up', 'back', 'occluded'],
@@ -755,56 +756,47 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--trim-head', type=int, default=0, help='视频片头先裁掉的坏帧数')
     ap.add_argument('--trim-tail', type=int, default=0, help='视频片尾先裁掉的坏帧数')
     ap.add_argument('--record-state', action='store_true', help='同步将机器初筛状态写入项目 state.db (candidate.mp4 / portrait.png)')
-    ap.add_argument('--project', default=None, help='项目目录或项目 ID（--record-state 时使用，默认 DEMO-R1）')
+    ap.add_argument('--project', default=None, help='项目目录或项目 ID（--record-state 时必须写）')
     ap.add_argument('--shot', default=None, help='镜头编号（--record-state 时可选，默认同 job 名）')
     ap.add_argument('--version', default='v001', help='版本号（默认 v001）')
     a = ap.parse_args(argv)
 
-    solo_mode = not a.multi_person
-    detector = Cast(license_tier=a.license_tier)
-    # MAJOR-7: Under release mode, NEVER load asset('mp') (release_ok='待核')!
-    if detector.detector_missing or a.license_tier == 'release':
-        for name in a.jobs:
-            measure_dir(
-                name,
-                detector,
-                None,
-                license_tier=a.license_tier,
-                pose=a.pose,
-                is_closeup=a.closeup,
-                solo=solo_mode,
-                trim_head=a.trim_head,
-                trim_tail=a.trim_tail,
-                record_state=a.record_state,
-                project_arg=a.project,
-                shot_arg=a.shot,
-                version_arg=a.version,
-            )
-        return 0
-
-    options = mp.tasks.vision.FaceLandmarkerOptions(
-        base_options=mp.tasks.BaseOptions(model_asset_path=str(asset('mp', True))),
-        num_faces=1,
-        running_mode=mp.tasks.vision.RunningMode.IMAGE,
-    )
-    with mp.tasks.vision.FaceLandmarker.create_from_options(options) as mesh:
-        for name in a.jobs:
-            measure_dir(
-                name,
-                detector,
-                mesh,
-                license_tier=a.license_tier,
-                pose=a.pose,
-                is_closeup=a.closeup,
-                solo=solo_mode,
-                trim_head=a.trim_head,
-                trim_tail=a.trim_tail,
-                record_state=a.record_state,
-                project_arg=a.project,
-                shot_arg=a.shot,
-                version_arg=a.version,
-            )
+    by_tier: dict[str, list[str]] = {}
+    for name in a.jobs:  # who will see the film stands in its ledger; nobody has to say it again
+        by_tier.setdefault(a.license_tier or tier_of(path_id(name) / 'plan.json'), []).append(name)
+    for tier, names in by_tier.items():
+        cast = Cast(license_tier=tier)
+        with _mesh(cast, tier) as mesh:
+            for name in names:
+                measure_dir(
+                    name,
+                    cast,
+                    mesh,
+                    license_tier=tier,
+                    pose=a.pose,
+                    is_closeup=a.closeup,
+                    solo=not a.multi_person,
+                    trim_head=a.trim_head,
+                    trim_tail=a.trim_tail,
+                    record_state=a.record_state,
+                    project_arg=a.project,
+                    shot_arg=a.shot,
+                    version_arg=a.version,
+                )
     return 0
+
+
+def _mesh(cast: Cast, tier: str):
+    """The face mesh, or nothing: it may not be used for a film others will see (MAJOR-7), and without a detector there is no face to lay it on."""
+    if cast.detector_missing or tier == 'release':
+        return contextlib.nullcontext()
+    return mp.tasks.vision.FaceLandmarker.create_from_options(
+        mp.tasks.vision.FaceLandmarkerOptions(
+            base_options=mp.tasks.BaseOptions(model_asset_buffer=Path(asset('mp', True)).read_bytes()),
+            num_faces=1,
+            running_mode=mp.tasks.vision.RunningMode.IMAGE,
+        )
+    )
 
 
 if __name__ == '__main__':

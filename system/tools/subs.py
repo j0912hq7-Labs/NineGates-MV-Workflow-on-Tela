@@ -1,7 +1,7 @@
-"""LMV 7.0 Multi-Language Subtitle Generator & Validator (SRT, VTT, ASS + Pure-Stdlib cmap Gate).
+"""LMV Multi-Language Subtitle Generator & Validator (SRT, VTT, ASS + Pure-Stdlib cmap Gate).
 
 Implements Canonical Spec v2.0 Section 8.8, Manual 01 §5, Manual 09 §6.4, and Section 11.8 #8:
-- Generates separate per-language `SRT`, `VTT`, and `ASS` (`PlayResX: 1920`, `PlayResY: 1080`)
+- Generates separate per-language `SRT`, `VTT`, and `ASS` (`PlayResX`, `PlayResY` as large as the picture)
   subtitle files for `KO`, `ZH`, and `EN` from a locked `lyrics.json` or `.lrc` file (with
   repeated chorus cues numbered independently).
 - Validates ALL Section 8.8 rules:
@@ -474,6 +474,10 @@ def _split_long_line(line: str, *, lang: str, max_chars: int) -> list[str]:
     return [line[i : i + max_chars] for i in range(0, len(line), max_chars)]
 
 
+def _no_such_language(lang: str) -> str:
+    return f"字幕没有 {lang} 这种语言，只有 {'、'.join(ln.lower() for ln in SUPPORTED_LANGS)}"
+
+
 def load_lyrics_source(
     source_path: str | os.PathLike[str],
     *,
@@ -482,10 +486,10 @@ def load_lyrics_source(
     """Load `lyrics.json` or `.lrc` into per-language cue lists `{'KO': [...], 'ZH': [...], 'EN': [...]}`."""
     path = Path(source_path)
     if not path.is_file():
-        raise FileNotFoundError(f"Lyrics file not found: {path}")
+        raise FileNotFoundError(f"找不到歌词时间表：{path}")
     def_lang = default_lang.upper()
     if def_lang not in SUPPORTED_LANGS:
-        raise ValueError(f"Unsupported language {default_lang!r}; expected one of {SUPPORTED_LANGS}")
+        raise ValueError(_no_such_language(default_lang))
 
     raw = path.read_text(encoding="utf-8-sig")
     if path.suffix.lower() == ".json":
@@ -512,7 +516,7 @@ def _parse_lyrics_json(data: Any, *, default_lang: str) -> dict[str, list[dict[s
     elif isinstance(data, Mapping) and isinstance(data.get("lines"), list):
         raw_cues = [c for c in data["lines"] if isinstance(c, Mapping)]
     else:
-        raise ValueError("Unsupported lyrics.json structure: expected 'cues', 'lines', 'languages', or list")
+        raise ValueError("时间表里没有歌词：要有 lines、cues 或 languages 这一项。看 stages\\1-song.md")
 
     # Discover which language fields exist across cues
     has_explicit = {
@@ -787,6 +791,20 @@ def render_vtt(cues: Sequence[Mapping[str, Any]]) -> str:
     return "\n\n".join(blocks) + "\n"
 
 
+SHAPES = ((1920, 1080), (1080, 1920))
+
+
+def shape_of(source: Path) -> tuple[int, int]:
+    """Lying or standing, as the edit list of the film says, in whose folder the lyric is; a film without one yet lies."""
+    for folder in source.resolve().parents:
+        if (folder / "edit.json").is_file():
+            size = json.loads((folder / "edit.json").read_text("utf-8-sig")).get("size") or SHAPES[0]
+            return SHAPES[int(size[1] > size[0])]
+        if folder.name == "projects":
+            break
+    return SHAPES[0]
+
+
 def render_ass(
     cues: Sequence[Mapping[str, Any]],
     *,
@@ -795,9 +813,11 @@ def render_ass(
     play_res_x: int = 1920,
     play_res_y: int = 1080,
 ) -> str:
+    widest = MAX_LINE_CHARS[lang.upper()] * (0.55 if lang.upper() == "EN" else 1)  # in letters as wide as the font is high
+    size = min(52, int((play_res_x - 160) / widest))  # nothing wraps by itself, so the longest line has to fit a tall picture too
     header = [
         "[Script Info]",
-        f"Title: LMV 7.0 External Subtitles ({lang.upper()})",
+        f"Title: LMV External Subtitles ({lang.upper()})",
         "ScriptType: v4.00+",
         "WrapStyle: 2",
         "ScaledBorderAndShadow: yes",
@@ -813,7 +833,7 @@ def render_ass(
             "Alignment, MarginL, MarginR, MarginV, Encoding"
         ),
         (
-            f"Style: Default,{font_name},52,&H00FFFFFF,&H000000FF,"
+            f"Style: Default,{font_name},{size},&H00FFFFFF,&H000000FF,"
             "&H00141414,&H64000000,0,0,0,0,100,100,0,0,1,2.5,0,2,80,80,68,1"
         ),
         "",
@@ -1005,7 +1025,7 @@ def validate_cues(
         raise ValueError(f"fps must be positive, got {fps}")
     lang_up = lang.upper()
     if lang_up not in SUPPORTED_LANGS:
-        raise ValueError(f"Unsupported language {lang!r}; expected one of {SUPPORTED_LANGS}")
+        raise ValueError(_no_such_language(lang))
 
     violations: list[dict[str, Any]] = []
     max_line_len = MAX_LINE_CHARS[lang_up]
@@ -1019,12 +1039,12 @@ def validate_cues(
         if format_meta.get("format") == "ass":
             px = format_meta.get("play_res_x")
             py = format_meta.get("play_res_y")
-            if px != 1920 or py != 1080:
+            if (px, py) not in SHAPES:
                 violations.append(
                     {
                         "code": "E_SUB_ASS_PLAYRES",
                         "cue_index": 0,
-                        "detail": f"ASS PlayRes must be 1920x1080, got {px}x{py}",
+                        "detail": f"ASS 的 PlayRes 只能是 1920x1080 或 1080x1920，这份写的是 {px}x{py}",
                     }
                 )
         if format_meta.get("format") == "srt":
@@ -1291,29 +1311,32 @@ def generate_subtitles(
     fmt_list = [f.lower() for f in formats]
     for f in fmt_list:
         if f not in SUPPORTED_FORMATS:
-            raise ValueError(f"Unsupported subtitle format {f!r}; expected {SUPPORTED_FORMATS}")
+            raise ValueError(f"出不了 {f} 格式的字幕，--formats 只能写 {'、'.join(SUPPORTED_FORMATS)}")
 
     by_lang = load_lyrics_source(src, default_lang=default_lang)
     target_langs = (
         [ln.upper() for ln in languages]
         if languages is not None
-        else [ln for ln in SUPPORTED_LANGS if ln in by_lang]
+        else [ln for ln in SUPPORTED_LANGS if by_lang.get(ln)]
     )
     if not target_langs:
-        raise ValueError(f"No subtitle languages found in {src}")
+        raise ValueError(f"{src} 里一句歌词也没有，出不了字幕")
+    # Asked before the first file is written: half a set of subtitles looks like a whole one.
+    for lang_up in target_langs:
+        if lang_up not in SUPPORTED_LANGS:
+            raise ValueError(_no_such_language(lang_up))
+        if not by_lang.get(lang_up):
+            there = "、".join(ln.lower() for ln in SUPPORTED_LANGS if by_lang.get(ln)) or "没有一种"
+            raise ValueError(f"{src} 里没有 {lang_up.lower()} 的歌词，有的是：{there}。--langs 只写里面有的；不写 --langs，就有哪种出哪种")
 
     base_stem = stem or src.stem
+    across, down = shape_of(src)
     generated_files: list[dict[str, Any]] = []
     all_missing_glyphs: set[str] = set()
     all_ok = True
 
     for lang_up in target_langs:
-        if lang_up not in SUPPORTED_LANGS:
-            raise ValueError(f"Unsupported language {lang_up!r}; expected {SUPPORTED_LANGS}")
-        raw_cues = by_lang.get(lang_up)
-        if not raw_cues:
-            raise ValueError(f"Language {lang_up} requested but no cues present in {src}")
-
+        raw_cues = by_lang[lang_up]
         sched = schedule_cues(raw_cues, lang=lang_up, fps=fps, auto_wrap=auto_wrap)
 
         # Pre-check font glyph coverage BEFORE writing output files if --font given
@@ -1360,8 +1383,8 @@ def generate_subtitles(
                     sched,
                     lang=lang_up,
                     font_name=ass_font_name,
-                    play_res_x=1920,
-                    play_res_y=1080,
+                    play_res_x=across,
+                    play_res_y=down,
                 )
             _write_text_lf(out_file, text_out)
 
@@ -1404,7 +1427,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     os.environ["PIP_CACHE_DIR"] = str(ROOT / "var" / "cache" / "pip")
     parser = argparse.ArgumentParser(
         prog="subs.py",
-        description="LMV 7.0 multi-language SRT/VTT/ASS subtitle generator, validator & cmap gate.",
+        description="LMV multi-language SRT/VTT/ASS subtitle generator, validator & cmap gate.",
     )
     parser.add_argument("--generate", default=None, metavar="LYRICS_OR_LRC", help="Input lyrics.json or .lrc")
     parser.add_argument("--out-dir", default=None, help="Output directory for generated subtitles")
@@ -1427,7 +1450,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.check_font_text is not None:
             if not args.font:
-                raise ValueError("--check-font-text requires --font <ttf_or_otf>")
+                raise ValueError("--check-font-text 要和 --font 字体文件一起写")
             res = check_font_glyphs(args.font, args.check_font_text)
             if args.json:
                 print(json.dumps(res, ensure_ascii=False, indent=2))
@@ -1440,7 +1463,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.generate is not None:
             if not args.out_dir:
-                raise ValueError("--generate requires --out-dir <directory>")
+                raise ValueError("--generate 要和 --out-dir 文件夹一起写")
             langs = [x.strip() for x in args.langs.split(",") if x.strip()] if args.langs else None
             fmts = [x.strip() for x in args.formats.split(",") if x.strip()]
             res = generate_subtitles(
