@@ -1,13 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://lmv.local/schemas/7.0/shot.schema.json",
+  "$id": "https://lmv.local/schemas/8.0/shot.schema.json",
   "title": "LMV Shot Specification (shot.json)",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "id",
     "version",
-    "license_tier",
     "why",
     "time",
     "camera",
@@ -31,7 +30,8 @@
     "id": {
       "type": "string",
       "minLength": 1,
-      "pattern": "^[A-Za-z0-9_-]+$"
+      "pattern": "^S\\d{2,3}[A-Z]?$",
+      "description": "镜号写成 S01：S 加两到三位数字，后面最多一个大写字母"
     },
     "version": {
       "type": "integer",
@@ -39,7 +39,13 @@
     },
     "license_tier": {
       "type": "string",
-      "enum": ["internal", "release"]
+      "enum": ["internal", "release"],
+      "description": "不用写，写了也不算：给谁看，他在卡上回的才算"
+    },
+    "use": {
+      "type": "string",
+      "enum": ["正片", "封面", "替补"],
+      "description": "这一镜做什么用，不写就是正片"
     },
     "why": {
       "type": "string",
@@ -50,23 +56,19 @@
       "additionalProperties": false,
       "required": [
         "edit_in_frame",
-        "edit_in_sample",
-        "edit_out_sample",
         "edit_frames",
         "head",
-        "tail",
-        "gen_frames",
-        "drive_start_sample"
+        "gen_frames"
       ],
       "properties": {
         "edit_in_frame": {"type": "integer", "minimum": 0},
-        "edit_in_sample": {"type": "integer", "minimum": 0},
-        "edit_out_sample": {"type": "integer", "minimum": 1},
         "edit_frames": {"type": "integer", "minimum": 1},
         "head": {"type": "integer", "minimum": 0},
-        "tail": {"type": "integer", "minimum": 0},
-        "gen_frames": {"type": "integer", "minimum": 39, "maximum": 243},
-        "drive_start_sample": {"type": "integer", "minimum": 0}
+        "gen_frames": {"type": "integer"},
+        "tail": {"type": "integer", "description": "可以不写，程序照帧数算；写了就要算得一样，下面三格也是"},
+        "edit_in_sample": {"type": "integer"},
+        "edit_out_sample": {"type": "integer"},
+        "drive_start_sample": {"type": "integer"}
       }
     },
     "camera": {
@@ -80,15 +82,14 @@
         "aperture_f",
         "position",
         "move",
-        "post_move",
-        "eye_px_expected"
+        "post_move"
       ],
       "properties": {
         "size": {"type": "string", "minLength": 1},
-        "lens_mm": {"type": "number", "exclusiveMinimum": 0},
-        "sensor_mm": {"type": "number", "exclusiveMinimum": 0},
-        "distance_m": {"type": "number", "exclusiveMinimum": 0},
-        "aperture_f": {"type": "number", "exclusiveMinimum": 0},
+        "lens_mm": {"type": "number", "minimum": 4, "maximum": 1200},
+        "sensor_mm": {"type": "number", "minimum": 4, "maximum": 70},
+        "distance_m": {"type": "number", "minimum": 0.05, "maximum": 500},
+        "aperture_f": {"type": "number", "minimum": 0.5, "maximum": 64},
         "position": {"type": "string", "minLength": 1},
         "move": {"type": "string", "minLength": 1},
         "post_move": {
@@ -106,7 +107,104 @@
             "dy_to": {"type": "number"}
           }
         },
-        "eye_px_expected": {"type": ["number", "null"], "minimum": 0}
+        "eye_px_expected": {"type": ["number", "null"], "description": "不用写，写了也不看，程序照焦距和距离算"}
+      }
+    },
+    "shoot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "frame",
+        "identity",
+        "camera_height_m",
+        "azimuth_deg",
+        "pitch_deg",
+        "face_start",
+        "eyes_start",
+        "mouth_start",
+        "shows",
+        "refs",
+        "canvas",
+        "still_en",
+        "clip_en",
+        "zh",
+        "control"
+      ],
+      "properties": {
+        "frame": {"type": "string", "enum": ["脸部", "胸上", "腰上", "膝上", "全身", "全景", "局部"]},
+        "identity": {"type": "boolean"},
+        "camera_height_m": {"type": "number", "minimum": 0, "maximum": 12},
+        "azimuth_deg": {"type": "number", "minimum": -180, "maximum": 180},
+        "pitch_deg": {"type": "number", "minimum": -80, "maximum": 80},
+        "face_start": {"type": "string", "enum": ["正脸", "左三分", "右三分", "左侧脸", "右侧脸", "背面", "不入画"]},
+        "eyes_start": {"type": "string", "enum": ["看镜头", "看画左", "看画右", "看下", "看上", "闭", "不入画"]},
+        "mouth_start": {"type": "string", "enum": ["闭", "微张", "张", "不入画"]},
+        "shows": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "enum": ["正脸", "左三分", "右三分", "左侧脸", "右侧脸", "背面", "不入画"]}
+        },
+        "refs": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {"type": "string", "minLength": 1}
+        },
+        "canvas": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {"type": "integer", "minimum": 1024}
+        },
+        "still_en": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pose", "scene", "light", "detail"],
+          "properties": {
+            "pose": {"type": "string", "minLength": 3},
+            "scene": {"type": "string", "minLength": 3},
+            "light": {"type": "string", "minLength": 3},
+            "detail": {"type": "string", "minLength": 3}
+          }
+        },
+        "clip_en": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["action", "end"],
+          "properties": {
+            "action": {"type": "string", "minLength": 3},
+            "end": {"type": "string", "minLength": 3},
+            "sung": {"type": ["string", "null"]},
+            "mouth": {"type": ["string", "null"]}
+          }
+        },
+        "zh": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pose", "scene", "light", "detail", "action", "end"],
+          "properties": {
+            "pose": {"type": "string", "minLength": 1},
+            "scene": {"type": "string", "minLength": 1},
+            "light": {"type": "string", "minLength": 1},
+            "detail": {"type": "string", "minLength": 1},
+            "action": {"type": "string", "minLength": 1},
+            "end": {"type": "string", "minLength": 1},
+            "mouth": {"type": ["string", "null"]}
+          }
+        },
+        "control": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["kind", "file", "sha256", "source_sha256", "gain", "full_until", "fade_until"],
+          "properties": {
+            "kind": {"type": "string", "enum": ["depth", "pose"]},
+            "file": {"type": "string", "pattern": "\\.ppm$"},
+            "sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+            "source_sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+            "gain": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "控制图的强度，0 到 1。强度、全力管到哪、什么时候放手，三样都要写明：不写就是从头管到尾，深度图会照抄白模，出来是没有脸的假人"},
+            "full_until": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "控制图全力管到噪声降到多少，1 是刚开始，0 是画完。不写就是从头管到尾，深度图会照抄白模，出来是没有脸的假人"},
+            "fade_until": {"type": "number", "minimum": 0, "maximum": 1, "description": "噪声降到多少，控制图完全放手，1 是刚开始，0 是画完。不写就是从头管到尾，深度图会照抄白模，出来是没有脸的假人"}
+          }
+        }
       }
     },
     "action": {

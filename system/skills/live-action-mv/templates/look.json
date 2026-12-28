@@ -1,6 +1,7 @@
 {
   "id": "LOOK-02",
   "used_in": [
+    "样例，换成你的段落",
     "副歌一",
     "副歌三"
   ],
@@ -52,9 +53,19 @@
     "新增耳钉"
   ],
   "reference_roles": {
-    "face": "母图",
-    "garment": "无人物的服装图",
-    "pose": "骨架图"
+    "face": "母图"
+  },
+  "en": {
+    "garment": "a short dark-green heavy wool jacket with a stand collar, long sleeves and one row of four buttons; a matte black pleated skirt to the middle of the thigh; plain black over-the-knee socks; black square-toed ankle boots",
+    "hair": "long dark hair parted in the centre, falling loose past her shoulders with softly curled ends",
+    "makeup": "muted rose lips, a fine brown lash line",
+    "jewelry": "one smooth tiny silver ball stud high on the outer rim of her own right ear; one thin silver chain around her own left wrist; one plain silver band on the ring finger of her own right hand; both earlobes bare"
+  },
+  "zh": {
+    "garment": "墨绿厚呢短外套，立领，长袖，一排四粒扣；哑光黑百褶裙，长到大腿中段；纯黑过膝袜；黑色方头短靴",
+    "hair": "深色长发中分，散下来过肩，发梢微卷",
+    "makeup": "淡玫瑰色嘴唇，细细的棕色眼线",
+    "jewelry": "右耳耳廓上沿一颗光面小银球；左腕一条细银链；右手无名指一枚素银圈；两边耳垂都空着"
   },
   "approved": null
 }

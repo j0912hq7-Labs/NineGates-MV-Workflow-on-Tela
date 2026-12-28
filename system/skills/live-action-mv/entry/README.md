@@ -1,4 +1,4 @@
-# LMV 技能 7.1 · 三家客户端入口说明
+# LMV 技能 9.0 · 三家客户端入口说明
 
 三家客户端（Codex、Claude Code、Antigravity）共用同一份技能核心，不分别维护副本：
 

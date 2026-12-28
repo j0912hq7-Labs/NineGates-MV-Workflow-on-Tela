@@ -1,0 +1,10 @@
+{
+  "样例": "填进分镜单的 shoot.control，删掉这一行。白模先渲：LMV.cmd previz --job 白模.json --project 片子名（白模.json 照 templates\\blender.json 写），它报的指纹就是 source_sha256。白模转成和画布一样大的 8 位 P6 PPM；旁边放同名的 .camera.json，写 lens_mm、distance_m、camera_height_m、azimuth_deg、pitch_deg，和单子一致",
+  "kind": "depth",
+  "file": "shots/S02/depth_S02.ppm",
+  "sha256": "控制图自己的指纹",
+  "source_sha256": "白模的指纹",
+  "gain": 0.5,
+  "full_until": 0.85,
+  "fade_until": 0.55
+}

@@ -34,6 +34,20 @@
       "path": "assets/props/retro_crt_tv.glb",
       "bytes": 0,
       "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "id": "ASSET-NO-ADDRESS-01",
+      "title": "没有网址的东西",
+      "category": "image",
+      "author": "谁做的",
+      "source": "没有网址的写这一格，不写 source_url：自己拍的写谁拍的；云端做的写明哪一家、传了哪些文件上去、凭他哪一句话",
+      "license": "那一家的条款叫什么名字；自己做的写 自有",
+      "release_ok": "待核",
+      "attribution_required": false,
+      "attribution_text": "",
+      "path": "projects/片子名/refs/图.png",
+      "bytes": 0,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
     }
   ]
 }

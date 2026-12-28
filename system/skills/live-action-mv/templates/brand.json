@@ -5,6 +5,7 @@
   "fonts": {
     "primary": {
       "family": "Pretendard",
+      "font_file": "assets/fonts/Pretendard/Pretendard-Regular.ttf",
       "weights": [500, 700],
       "license": "OFL-1.1",
       "license_file": "assets/fonts/Pretendard/OFL.txt",
@@ -12,6 +13,7 @@
     },
     "secondary": {
       "family": "Source Han Sans",
+      "font_file": "assets/fonts/SourceHanSans/SourceHanSansSC-Regular.otf",
       "weights": [400, 700],
       "license": "OFL-1.1",
       "license_file": "assets/fonts/SourceHanSans/OFL.txt",

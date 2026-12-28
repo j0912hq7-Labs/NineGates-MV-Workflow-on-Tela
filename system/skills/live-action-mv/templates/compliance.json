@@ -1,0 +1,9 @@
+{
+  "样例": "只有会给别人看的片子才要。照他说的填，删掉这一行。region_ok：没问过写 null；人和电脑都不在欧盟、英国、韩国、美国写 true，有一样在写 false。怎么问看手册 12 第六节",
+  "region_ok": null,
+  "license_reply_ref": "",
+  "owner_quote": "",
+  "official_reply_url": "",
+  "official_reply_verified_date": "",
+  "ai_label": "片头片尾各 2 秒“AI 生成”，平台的 AI 开关打开，简介里写明"
+}

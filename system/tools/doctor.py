@@ -1,4 +1,4 @@
-"""LMV 7.1 Comprehensive Workspace Health & Compliance Audit (`doctor.py`).
+"""LMV Comprehensive Workspace Health & Compliance Audit (`doctor.py`).
 
 Audits all mandatory pillars + Static Gates S1-S5:
 1. `system\\python312\\python.exe` existence + stdlib & `system\\qc\\lib312` (`numpy`, `cv2`, `onnxruntime`, `mediapipe`) imports + D:-only temp routing.
@@ -78,6 +78,10 @@ EXPECTED_MANUALS: tuple[str, ...] = (
     "16-prompting.md",
     "17-maintenance.md",
 )
+EXPECTED_STAGES: tuple[str, ...] = (
+    "1-song.md", "2-idea.md", "3-animatic.md", "4-sheets.md", "5-stills.md", "6-clips.md", "7-cut.md", "8-fx.md", "9-deliver.md",
+)
+STAGE_MAX_BYTES = 6000
 
 # Canonical Section 15.4 46-row Coverage Matrix:
 # (row_num, title, manual_nums_or_core, primary_tools_or_checklists)
@@ -629,13 +633,17 @@ def check_5_manuals(root: Path, *, sandbox: bool = False) -> dict[str, Any]:
             )
         return anchor_cache[res_f]
 
-    for m_name in EXPECTED_MANUALS:
-        mp = manuals_dir / m_name
+    pages = [(manuals_dir / n, True) for n in EXPECTED_MANUALS] + [(skill_dir / "stages" / n, False) for n in EXPECTED_STAGES]
+    for mp, is_manual in pages:
+        m_name = mp.name
         if not mp.is_file():
             errors.append(f"缺少规定手册: {mp}")
             continue
         raw = mp.read_bytes()
-        manual_sizes[m_name] = len(raw)
+        if is_manual:
+            manual_sizes[m_name] = len(raw)
+        elif len(raw) > STAGE_MAX_BYTES:
+            errors.append(f"{m_name} 大小 {len(raw)} B > {STAGE_MAX_BYTES} B：每一步只有一页")
         if raw.startswith(b"\xef\xbb\xbf"):
             errors.append(f"{m_name} 含 UTF-8 BOM")
         if b"\r" in raw:
@@ -652,9 +660,9 @@ def check_5_manuals(root: Path, *, sandbox: bool = False) -> dict[str, Any]:
             errors.append(f"{m_name} 非法 UTF-8: {exc}")
             continue
 
-        if "什么时候读" not in txt:
+        if is_manual and "什么时候读" not in txt:
             errors.append(f"{m_name} 开头缺少 '什么时候读' 说明")
-        if not any(tag in txt for tag in ("【硬门禁】", "【经验规则】", "【事实】")):
+        if is_manual and not any(tag in txt for tag in ("【硬门禁】", "【经验规则】", "【事实】")):
             errors.append(f"{m_name} 缺少三级规则标签（【硬门禁】/【经验规则】/【事实】）")
 
         clean_txt = _strip_fenced_code(txt)
@@ -711,7 +719,7 @@ def check_5_manuals(root: Path, *, sandbox: bool = False) -> dict[str, Any]:
                 skill_dir / tok_slash,
                 root / tok_slash,
             ]
-            is_engine_path = tok_slash.lower().startswith(("system/still/", "system/tela/"))
+            is_engine_path = tok_slash.lower().startswith(("system/still/", "system/tela/", "system/media/"))
             if live_fallback is not None and is_engine_path:
                 candidates_bt.append(live_fallback / tok_slash)
             if not any(c.exists() for c in candidates_bt):
@@ -727,19 +735,20 @@ def check_5_manuals(root: Path, *, sandbox: bool = False) -> dict[str, Any]:
     if not_installed:
         warnings.append(f"手册提到的引擎还没装（先跑 install.cmd）: {sorted(not_installed)}")
 
-    # Verify all 17 manuals (01..17) are reachable from SKILL.md Section 3 routing table
+    # Verify all 17 manuals (01..17) are reachable from the routing table of SKILL.md. The section is found by its name: its number changed in 9.0
     unreachable: list[str] = []
     if skill_md_path.is_file():
         skill_txt = skill_md_path.read_text(encoding="utf-8", errors="replace")
-        sec3_match = re.search(r"##\s*三、.*?(?=##\s*四、|\Z)", skill_txt, flags=re.DOTALL)
-        routing_text = sec3_match.group(0) if sec3_match else skill_txt
+        table = re.search(r"^##[^\n]*读哪一页.*?(?=^## |\Z)", skill_txt, flags=re.DOTALL | re.MULTILINE)
+        routing_text = table.group(0) if table else ""
         nums_in_table = set(re.findall(r"\b(0[1-9]|1[0-7])\b", routing_text))
         for idx in range(1, 18):
             code = f"{idx:02d}"
             if code not in nums_in_table:
                 unreachable.append(code)
+        errors.extend(f"SKILL.md “读哪一页”没有指到 stages/{n}" for n in EXPECTED_STAGES if f"stages/{n}" not in routing_text)
         if unreachable:
-            errors.append(f"SKILL.md 第三节路由表未覆盖以下手册编号: {unreachable}")
+            errors.append(f"SKILL.md “读哪一页”没有这几本手册的编号: {unreachable}")
     else:
         errors.append(f"缺少核心文件: {skill_md_path}")
 
@@ -782,6 +791,9 @@ def _resolve_matrix_target(
             if declared_ok:
                 # Structure check only (self-test on a clone): registered, not installed yet.
                 return True, f"asset:{akey}(未安装)"
+            if akey in OPTIONAL_ASSETS:
+                # Reported as an optional item in section 2; the capability is off, the workspace is not broken.
+                return True, f"asset:{akey}(可选，没装)"
         return False, f"asset:{akey}"
     if spec == "external:Blender":
         candidates = [
@@ -1082,7 +1094,7 @@ def run_doctor(
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="doctor.py",
-        description="LMV 7.1 全工作区健康与合规体检（Python312、登记表与孤儿权重、LoRA 全0 lora_B 扫描、三端入口同步、17本手册、46行覆盖矩阵、C/D/RAM/VRAM 资源、静态门禁 S1-S5、冷备哈希）",
+        description="LMV 全工作区健康与合规体检（Python312、登记表与孤儿权重、LoRA 全0 lora_B 扫描、三端入口同步、17本手册、46行覆盖矩阵、C/D/RAM/VRAM 资源、静态门禁 S1-S5、冷备哈希）",
     )
     ap.add_argument("--root", default=str(ROOT), help="LMV 工作区根目录（默认本工作区）")
     ap.add_argument("--sha", action="store_true", help="对登记表全部资产执行完整 SHA-256 哈希核验（默认快速核对字节大小）")
@@ -1092,6 +1104,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--allow-draft", action="store_true", help="允许沙盒阶段的 -draft 版本号（正式定版验收禁止传入）")
     ap.add_argument("--sandbox", action="store_true", help="沙盒模式：跳过未拷贝的 python312/qc/assets 实机资产检查，聚焦文档、工具与静态门禁 S1-S5")
     ap.add_argument("--json", action="store_true", help="输出完整 JSON 报告")
+    ap.add_argument("--project", default=None, help="体检查的是整台电脑，和项目无关；写了也不影响")
     return ap
 
 
@@ -1161,7 +1174,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         print(
             f"  7) 实时资源: {'OK' if secs['live_resources']['ok'] else 'FAIL'} "
-            f"(C: {res_mib['system']} MiB, D: {res_mib['workspace']} MiB, RAM: {res_mib['ram']} MiB; {gpu_desc})"
+            f"(系统盘 {res_mib['system']} MiB, 工作区这块盘 {res_mib['workspace']} MiB, RAM: {res_mib['ram']} MiB; {gpu_desc})"
         )
         sg = secs["static_gates"]
         print(

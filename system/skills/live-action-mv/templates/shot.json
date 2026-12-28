@@ -1,36 +1,65 @@
 {
   "id": "S03",
   "version": 1,
-  "license_tier": "internal",
-  "why": "副歌第一句，她第一次正面看着观众唱",
+  "why": "样例：副歌第一句，她第一次正面看着观众唱。每一格都换成你这一镜的，再删掉“样例”",
   "time": {
     "edit_in_frame": 1200,
-    "edit_in_sample": 2400000,
-    "edit_out_sample": 2568000,
     "edit_frames": 84,
     "head": 14,
-    "tail": 9,
-    "gen_frames": 107,
-    "drive_start_sample": 2372000
+    "gen_frames": 107
   },
   "camera": {
     "size": "胸上",
-    "lens_mm": 50,
+    "lens_mm": 85,
     "sensor_mm": 36,
-    "distance_m": 2.0,
+    "distance_m": 2.2,
     "aperture_f": 2.8,
     "position": "正面，齐眼高",
     "move": "锁定",
     "post_move": {
-      "k_from": 1.0,
+      "k_from": 1,
       "k_to": 1.06
+    }
+  },
+  "shoot": {
+    "frame": "胸上",
+    "identity": true,
+    "camera_height_m": 1.55,
+    "azimuth_deg": 0,
+    "pitch_deg": 2,
+    "face_start": "正脸",
+    "eyes_start": "看镜头",
+    "mouth_start": "闭",
+    "shows": ["正脸"],
+    "refs": ["face"],
+    "canvas": [2048, 1152],
+    "still_en": {
+      "pose": "She stands with settled shoulders, the shoulder on screen right resting a touch lower than the other, both arms hanging relaxed at her sides, calm relaxed expression",
+      "scene": "Night on a dark curved stage. About four metres behind her a matte white curved wall falls into shadow at its edges, and one row of vertical light strips on it glows a steady magenta, softly out of focus",
+      "light": "A hard warm strip light at 3200 K from the upper left draws a crisp shadow of her jaw along her neck, and a large soft light from the right lifts the shadow half of her face, soft flattering frontal fill light on her face. A cold light at 6500 K behind and above her traces a thin rim on her hair and on the shoulder seams of the jacket",
+      "detail": "The heavy green wool shows its deep folds and the four buttons sit in one straight row"
     },
-    "eye_px_expected": 84
+    "clip_en": {
+      "action": "She takes one short breath, the collar of the jacket lifts with it, and the loose hair at her temples stirs. On the stressed word she leans a few centimetres forward and her brows lift, then her weight settles back",
+      "end": "Her breathing remains visible in her shoulders and the curled ends of her hair keep a small fading sway",
+      "sung": "[Korean] 밤마다 푸른 문을 두드려",
+      "mouth": "Her lips press fully together on each closed-lip consonant of the line, open tall on its long vowels, round on its rounded vowels, and relax where the voice pauses"
+    },
+    "zh": {
+      "pose": "站定，肩膀放松，画面右边那侧的肩略低一点，两臂自然垂在身侧，神情平静松弛",
+      "scene": "夜里，一座深色弧形舞台。她身后大约四米是哑光白的弧形墙，边缘沉进阴影，墙上一排竖灯条亮着稳定的品红光，微微虚化",
+      "light": "画面左上一条 3200 K 的暖色硬灯条，把下颌的影子清楚地投在脖子上；右边一盏大柔光提亮脸的暗侧，正面还有柔和的补光。身后上方 6500 K 的冷光，给头发和外套肩线勾一道细边",
+      "detail": "厚实的墨绿呢料看得出深褶，四粒扣子排成一条直线",
+      "action": "她短短吸一口气，外套的立领跟着抬起，鬓角的碎发动了动。唱到重音时身体往前倾几厘米，眉毛扬起，然后重心落回去",
+      "end": "收尾时肩膀还看得出呼吸，微卷的发梢轻轻晃着停下来",
+      "mouth": "唱到闭唇的字，双唇完全合上；长元音嘴张得高，圆唇音收圆，歌声停顿时嘴放松"
+    },
+    "control": null
   },
   "action": {
-    "verb": "抬眼看向镜头",
+    "verb": "对镜头唱",
     "to": "看片的人",
-    "prepare_s": 0.0,
+    "prepare_s": 0,
     "burst_s": 0.9,
     "release_s": 1.6
   },
@@ -80,7 +109,7 @@
     "order": "单人",
     "axis": "正对镜头",
     "props": "无",
-    "action_from_previous": "上一镜结尾低头",
+    "action_from_previous": "上一镜结尾她已经抬头看镜头，这镜接着唱",
     "hands": "双手不入画"
   },
   "motion_in": "静止",

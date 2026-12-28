@@ -1,4 +1,4 @@
 interface:
-  display_name: "LMV · Tela H3 (7.1)"
-  short_description: "在 LMV 工作区用原生 Tela 加 H3、四趟定妆与后期全流程制作真人 MV"
-  default_prompt: "用 $lmv-tela 在工作区根目录先运行 .\\LMV.cmd status，汇报当前进度、待用户拍板事项和本次授权类型后再继续。"
+  display_name: "LMV · Tela H3 (9.0)"
+  short_description: "在 LMV 工作区用原生 Tela 加 H3 制作真人 MV：一步一张卡，用户点头才往下走"
+  default_prompt: "用 $lmv-tela 在工作区根目录先运行 .\\LMV.cmd next，照它说的做；它说等用户，就停下来等。"

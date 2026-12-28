@@ -6,8 +6,6 @@ Does not create media. Exposes `compile_cuts(d, track, maxsamples)` (100% compat
 from __future__ import annotations
 
 import argparse
-import glob
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -23,7 +21,6 @@ for _p in (str(TOOLS), str(QC_LIB)):
 
 from lmv import (  # noqa: E402
     AUDIO_STYLES,
-    PROJECT,
     ROOT,
     asset,
     checked,
@@ -35,6 +32,8 @@ from lmv import (  # noqa: E402
     stream,
     validate_audio_prompt_style,
 )
+import film as fm  # noqa: E402
+import shots  # noqa: E402
 import state_db  # noqa: E402
 
 VALID_CUT_REASONS: tuple[str, ...] = (
@@ -91,43 +90,21 @@ def compile_cuts(d, track, maxsamples):
     return rows
 
 
-def _resolve_f5_path(path_spec: str, project_dir: Path) -> Path:
-    raw = str(path_spec).strip()
-    require(bool(raw), '文件路径不能为空')
-    p = Path(raw)
-    if p.is_absolute():
-        return p
-    norm = raw.replace('\\', '/')
-    if norm.startswith(('assets/', 'var/', 'system/', 'projects/', 'DEMO/')):
-        return ROOT / p
-    return project_dir / p
-
-
 def _normalize_sha64(val: Any, label: str) -> str:
     s = str(val or '').strip().lower()
     require(bool(re.fullmatch(r'[0-9a-f]{64}', s)), f'{label} SHA-256 格式无效: {val!r}')
     return s
 
 
-def _verify_path_or_sequence_sha256(path_spec: str, expected_sha: str, project_dir: Path, label: str) -> Path:
+def _verify_path_or_sequence_sha256(path_spec: str, expected_sha: str, project_dir: Path, label: str, start: int = 0, frames: int | None = None) -> Path:
+    """The fingerprint of a sequence is that of the frames the layer uses, worked out by the program that renders them. Two rules for it, and one list could never satisfy both."""
     exp = _normalize_sha64(expected_sha, label)
-    resolved = _resolve_f5_path(path_spec, project_dir)
-    s_res = str(resolved)
-    if '#' in s_res:
-        pattern = re.sub(r'#+', lambda m: '[0-9]' * len(m.group(0)), glob.escape(s_res).replace(r'\#', '#'))
-        matches = sorted(Path(x) for x in glob.glob(pattern) if Path(x).is_file())
-        require(bool(matches), f'{label} 序列帧不存在: {resolved}')
-        manifest_space = ''.join(f'{fp.name} {sha(fp)}\n' for fp in matches)
-        manifest_colon = ''.join(f'{fp.name}:{sha(fp)}\n' for fp in matches)
-        h_space = hashlib.sha256(manifest_space.encode('utf-8')).hexdigest()
-        h_colon = hashlib.sha256(manifest_colon.encode('utf-8')).hexdigest()
-        require(
-            exp in (h_space, h_colon),
-            f'{label} 序列帧清单 SHA-256 不符: disk={h_space[:16]} != expected={exp[:16]}',
-        )
-        return matches[0]
-
-    require(resolved.is_file(), f'{label} 文件不存在: {resolved}')
+    resolved = shots.locate(path_spec, project_dir)
+    if '#' in str(resolved) or '%' in resolved.name:
+        import post
+        actual, _, _, files = post._compute_asset_or_sequence_digest(resolved, start_frame=start, frames=frames)
+        require(exp == actual, f'{label} 这一串图和剪辑表里写的指纹对不上，现在是 {actual}（从第 {start} 张起用 {frames or len(files)} 张）。换过图就把新指纹写进去')
+        return files[0]
     actual = sha(resolved)
     require(actual == exp, f'{label} SHA-256 校验失败 ({resolved.name}): disk={actual[:16]} != expected={exp[:16]}')
     return resolved
@@ -337,7 +314,9 @@ def validate_edit_plan(
     ):
         proj_dir = resolve_project_dir(ep.parent.parent)
     else:
-        proj_dir = resolve_project_dir(PROJECT)
+        proj_dir = next((p for p in ep.parents if (p / 'state.db').is_file()), None)
+        require(proj_dir, '看不出这份剪辑表是哪部片子的，加上 --project 名字')
+        proj_dir = resolve_project_dir(proj_dir)
 
     require(edit.get('fps') == 24 and edit.get('sample_rate') == 48000, 'edit.json 必须锁定 24 fps 与 48000 Hz')
     size = edit.get('size')
@@ -354,11 +333,12 @@ def validate_edit_plan(
     require(isinstance(song_blk, Mapping), '缺少 song 字段')
     samples = int(song_blk['samples'])
     require(samples > 0, '歌曲总采样数必须 > 0')
-    expected_total = math.ceil(samples / 2000) + tail_frames
+    expected_total = fm.song_frames(samples) + tail_frames
     total_frames = int(edit['total_frames'])
     require(
         total_frames == expected_total,
-        f'total_frames 错误: edit.json={total_frames} != ceil({samples}/2000)+{tail_frames}={expected_total}',
+        f'total_frames 写的是 {total_frames}，应该是 {expected_total}：歌 {samples} 个采样，每 2000 个一帧，除不尽进一'
+        + (f'，再加片尾 {tail_frames} 帧' if tail_frames else ''),
     )
 
     song_path = _verify_path_or_sequence_sha256(
@@ -380,12 +360,12 @@ def validate_edit_plan(
 
     is_excerpt = bool(allow_excerpt or edit.get('excerpt', False) or ('from_frame' in edit or 'until_frame' in edit))
     start_bound = int(edit.get('from_frame', clips[0]['out_frame'] if is_excerpt else 0))
-    end_bound = int(edit.get('until_frame', (clips[-1]['out_frame'] + clips[-1]['frames']) if is_excerpt else total_frames))
+    end_bound = int(edit.get('until_frame', (clips[-1]['out_frame'] + clips[-1]['frames']) if is_excerpt else total_frames - tail_frames))  # after the song the picture is black: post draws it
     require(0 <= start_bound < end_bound <= total_frames, f'时间线范围越界 [{start_bound}, {end_bound}) vs total={total_frames}')
     if final:
         require(
-            not is_excerpt and start_bound == 0 and end_bound == total_frames,
-            '正式剪辑 (--final) 必须无空洞铺满整首 [0, total_frames)',
+            not is_excerpt and start_bound == 0 and end_bound == total_frames - tail_frames,
+            f'正式剪辑 (--final) 必须无空洞铺满整首：第 0 到 {total_frames - tail_frames} 帧',
         )
 
     cursor = start_bound
@@ -430,6 +410,10 @@ def validate_edit_plan(
             f'E_FORBIDDEN_MASTER_MP4: {label} 严禁引用 master.mp4 ({clip_path})',
         )
         src_total = _probe_source_frame_count(clip, clip_path, label)
+        if clip_path.suffix.lower() in ('.mp4', '.mov', '.mkv') and clip_path.is_file():
+            picture = stream(clip_path, 'video')
+            seen = [int(picture.get('width') or 0), int(picture.get('height') or 0)]
+            require(not all(seen) or not fm.turned(seen, size), f'{label} 是{"竖" if seen[1] > seen[0] else "横"}的（{seen[0]}×{seen[1]}），剪辑表的 size 写的是 {size}，会裁掉大半个画面。size 改成 {size[::-1]}')
         mapped = _eval_frame_map(clip.get('map'), n_f, label)
         require(min(mapped) >= 0, f'{label} map 源帧号不能 < 0 (min={min(mapped)})')
         if src_total is not None:
@@ -565,7 +549,7 @@ def validate_edit_plan(
         l_out = int(layer['out_frame'])
         l_n = int(layer['frames'])
         require(0 <= l_out and l_n > 0 and l_out + l_n <= total_frames, f'{llabel} 时间区间越界')
-        _verify_path_or_sequence_sha256(str(layer['file']), str(layer['sha256']), proj_dir, f'{llabel}.file')
+        _verify_path_or_sequence_sha256(str(layer['file']), str(layer['sha256']), proj_dir, f'{llabel}.file', int(layer['source_in']), l_n)
 
     grade = edit.get('grade')
     if isinstance(grade, Mapping) and grade.get('lut'):
@@ -610,10 +594,10 @@ def validate_edit_plan(
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description='核验帧精确剪辑表（默认 story.json 设计表，或 --edit 校验 v7.0 edit.json）'
+        description='核验帧精确剪辑表（默认 story.json 设计表，或 --edit 校验 edit.json）'
     )
-    ap.add_argument('--edit', type=Path, default=None, help='校验 v7.0 edit.json (Appendix F.5)')
-    ap.add_argument('--project', default=None, help='项目目录或项目 ID（默认 DEMO-R1）')
+    ap.add_argument('--edit', type=Path, default=None, help='校验 edit.json')
+    ap.add_argument('--project', default=None, help='项目名；剪辑表就在片子文件夹里时可以不写')
     ap.add_argument('--final', action='store_true', help='对每个镜头执行 state_db.gate(clip_to_final_edit)')
     ap.add_argument('--excerpt', action='store_true', help='允许 edit.json 只校验连续片段子区间')
     ap.add_argument(

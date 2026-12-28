@@ -12,7 +12,11 @@ The folder holds PNG files named after the slots (CANON-HEAD-FLAT.png is require
 --confirm-rights states that the character is an adult virtual person you created, or an adult
 who gave written consent. Without it nothing is written.
 
-Optional identity LoRA:  --lora <file.safetensors> --lora-source "..." --lora-license "..."
+Optional identity LoRA:  --lora <file.safetensors> --lora-source "..." --lora-license "..." [--trigger <word>]
+
+Optional words for the prompts (short English phrases, kept in system\\config\\character.json):
+    --who "adult female singer"  --cheeks "..."  --chin "..."  --eyes "..."  --skin "..."
+Left out, the prompts use neutral words and the looks come from the stills alone.
 
 Python 3.12+, standard library only, UTF-8 without BOM, LF.
 """
@@ -28,6 +32,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = ROOT / "system" / "config" / "registry.json"
 LOCK = ROOT / "system" / "config" / "models.lock.json"
+WORDS = ROOT / "system" / "config" / "character.json"
+RECIPES = (ROOT / "system" / "config" / "recipes.json", ROOT / "system" / "skills" / "live-action-mv" / "data" / "recipes.json")
+ABOUT = ("who", "cheeks", "chin", "eyes", "skin")
 LICENSES = ROOT / "system" / "skills" / "live-action-mv" / "data" / "licenses.json"
 LORA_KEY = "image.id3250"
 RELEASE_VALUES = ("可", "待核", "不可")
@@ -93,6 +100,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--lora-source", default="")
     ap.add_argument("--lora-license", default="")
     ap.add_argument("--lora-release-ok", choices=RELEASE_VALUES, default="不可")
+    ap.add_argument("--trigger", default="", help="可选：LoRA 的触发词，写进 recipes.json 的 trigger_token")
+    for name, what in zip(ABOUT, ("怎么称呼，例如 adult female singer", "脸颊", "下巴", "眼睛", "皮肤")):
+        ap.add_argument(f"--{name}", default=None, help=f"可选：提示词里写的{what}，英文短语")
     ap.add_argument("--replace", action="store_true", help="工作区里已有不同内容的同名文件时覆盖")
     ap.add_argument("--dry-run", action="store_true", help="只列出要做的事，不复制也不改登记表")
     args = ap.parse_args(argv)
@@ -100,6 +110,12 @@ def main(argv: list[str] | None = None) -> int:
     if not args.confirm_rights:
         print("没有 --confirm-rights，不登记。角色只能是你自创的成年虚拟人物，或本人书面同意的成年人。")
         return 2
+
+    said = {k: v.strip() for k in ABOUT if (v := getattr(args, k)) is not None}
+    if bad := [k for k, v in said.items() if not v.isascii() or any(c in v for c in ".;<>\n")]:
+        raise SystemExit(f"--{bad[0]} 要写一个英文短语，不带句号、分号和尖括号")
+    if args.trigger and not (args.lora and args.trigger.replace("_", "").isalnum() and args.trigger.isascii()):
+        raise SystemExit("--trigger 要和 --lora 一起用，只能有英文字母、数字和下划线")
 
     registry, lock, licenses = read_json(REGISTRY), read_json(LOCK), read_json(LICENSES)
     jobs = plan(args, registry)
@@ -131,7 +147,14 @@ def main(argv: list[str] | None = None) -> int:
     write_json(REGISTRY, registry)
     write_json(LOCK, lock)
     write_json(LICENSES, licenses)
-    print(f"已登记 {len(jobs)} 项。接着跑 .\\LMV.cmd doctor 核对。")
+    if said:
+        write_json(WORDS, {**read_json(WORDS), **said})
+    if args.trigger:
+        for path in RECIPES:
+            recipes = read_json(path)
+            recipes["still"]["trigger_token"] = args.trigger
+            write_json(path, recipes)
+    print(f"已登记 {len(jobs)} 项。接着跑 .\\LMV.cmd doctor 核对。改过登记表以后，要重新跑 .\\LMV.cmd evals，再让用户在卡上认一次工具。")
     return 0
 
 

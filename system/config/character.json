@@ -1,0 +1,9 @@
+{
+  "id": "CHR-A01",
+  "note": "提示词里怎么说你的角色，全从这一份来。character.py 登记角色时可以一起写；留空的就用中性的说法。每一格写英文短语。",
+  "who": "adult female singer",
+  "cheeks": "",
+  "chin": "",
+  "eyes": "",
+  "skin": ""
+}

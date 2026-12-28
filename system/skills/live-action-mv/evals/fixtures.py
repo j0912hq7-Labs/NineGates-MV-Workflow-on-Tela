@@ -1,4 +1,4 @@
-"""Temporary synthetic and replay fixture builders for LMV Skill 7.1 Section 15.9 evaluations.
+"""Temporary synthetic and replay fixture builders for LMV Skill 9.0 Section 15.9 evaluations.
 
 All temporary files are created strictly under `<LMV>\\var\\cache\\upgrade71\\eval_run\\`
 (or the corresponding sandbox `var\\cache\\upgrade71\\eval_run\\` when running in sandbox)
@@ -210,6 +210,34 @@ def snapshot_protected_workspace(root: Path = ROOT) -> dict[str, Any]:
         tree_stats[rel_tree] = entries
 
     return {"hashes": hashes, "trees": tree_stats}
+
+
+_WRITES = {'os.rename': (0, 1), 'os.replace': (0, 1), 'os.remove': (0,), 'os.unlink': (0,), 'os.mkdir': (0,), 'os.rmdir': (0,), 'os.truncate': (0,), 'os.utime': (0,), 'os.link': (1,), 'os.symlink': (1,)}
+
+
+def watch_own_writes(root: Path = ROOT) -> list[str]:
+    """The list this gives grows with every write of this very process into the real films or jobs.
+
+    A snapshot only says that something changed. On 2026-12-24 another window was at work on a film while the tests ran,
+    and an hour of tests was thrown away because of it, twice.
+    """
+    trees, mine = [os.path.normcase(str(root / t)) + os.sep for t in ('projects', 'var/jobs')], []
+
+    def heard(event: str, args: tuple) -> None:
+        if event == 'open':
+            mode, flags = args[1], args[2] or 0
+            touched = args[:1] if (set(mode or '') & set('wax+') or flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC)) else ()
+        elif event == 'sqlite3.connect':
+            touched = () if 'mode=ro' in str(args[0]) else (re.sub(r'^file:/*|\?.*$', '', str(args[0])),)
+        else:
+            touched = tuple(args[i] for i in _WRITES.get(event, ()) if i < len(args))
+        for path in touched:
+            if isinstance(path, (str, bytes, os.PathLike)):
+                full = os.path.normcase(os.path.abspath(os.fsdecode(path)))
+                if any(full.startswith(t) for t in trees):
+                    mine.append(f'{event} {full}')
+    sys.addaudithook(heard)
+    return mine
 
 
 def diff_protected_workspace(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
@@ -760,12 +788,12 @@ def build_test4_sabotaged_fixtures(work_dir: Path) -> dict[str, Any]:
     )
     overlap_srt_path = write_text_lf(work_dir / "sabotaged_overlap_1ms.ko.srt", overlap_srt_text)
 
-    # Also build a transparent layer where cue 1 fails to clear at its exit boundary (lingering into frame 12..13)
+    # Also build a transparent layer where cue 1 fails to clear at its exit boundary (it still stands 14 frames after its end)
     w_mg, h_mg = 640, 360
-    lingering_rgba = np.zeros((24, h_mg, w_mg, 4), dtype=np.float32)
-    for f in range(4, 14):  # cue 1 declared [4, 12) but lingers across frames 12 & 13 before cue 2 at [16, 22)!
+    lingering_rgba = np.zeros((60, h_mg, w_mg, 4), dtype=np.float32)
+    for f in range(4, 34):  # cue 1 is sung in [4, 12) and may take 14 frames to go (manual 09, rule 5.3): it stays for 22, cue 2 comes at 40
         lingering_rgba[f, 240:280, 180:460] = (1.0, 1.0, 1.0, 1.0)
-    for f in range(16, 22):
+    for f in range(40, 46):
         lingering_rgba[f, 240:280, 180:460] = (1.0, 1.0, 1.0, 1.0)
     lingering_mov = encode_rgba_frames_to_prores4444(lingering_rgba, work_dir / "sabotaged_lingering_cue.mov")
     lingering_lyrics_json = write_json_lf(
@@ -773,7 +801,7 @@ def build_test4_sabotaged_fixtures(work_dir: Path) -> dict[str, Any]:
         {
             "cues": [
                 {"id": "c1", "start_frame": 4, "end_frame": 12, "text": "첫 줄"},
-                {"id": "c2", "start_frame": 16, "end_frame": 22, "text": "둘째 줄"},
+                {"id": "c2", "start_frame": 40, "end_frame": 46, "text": "둘째 줄"},
             ]
         },
     )

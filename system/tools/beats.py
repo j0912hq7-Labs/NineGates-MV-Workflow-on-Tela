@@ -1,4 +1,4 @@
-"""LMV 7.0 Song Master Inspection, Work-Master Conversion, 7-Track song.json & 8-Band audio.json.
+"""LMV Song Master Inspection, Work-Master Conversion, 7-Track song.json & 8-Band audio.json.
 
 Implements Canonical Spec v2.0 Ch 6.1, Ch 8.6, and Ch 11.4:
 - `inspect_master(wav_path)`: probes audio stream via `ffprobe` and measures EBU R128
@@ -64,6 +64,7 @@ except ImportError:
 import numpy as np  # noqa: E402
 
 import align  # noqa: E402
+from film import song_frames  # noqa: E402
 
 FFMPEG = ROOT / "system" / "media" / "bin" / "ffmpeg.exe"
 FFPROBE = ROOT / "system" / "media" / "bin" / "ffprobe.exe"
@@ -370,7 +371,7 @@ def inspect_master(wav_path: str | os.PathLike[str], *, fps: int = 24) -> dict[s
         "integrated_lufs": integrated_lufs,
         "lra_lu": lra_lu,
         "true_peak_dbtp": true_peak_dbtp,
-        "needs_work_master": sample_rate != 48000,
+        "needs_work_master": sample_rate != 48000 or channels != 2,
     }
 
 
@@ -390,11 +391,21 @@ def make_work_master(
     if not src.is_file():
         raise FileNotFoundError(f"Source audio not found: {src}")
     _assert_writable_output(out, src_path=src)
+    made = out.with_name(out.name + ".from.json")  # which file it was made from: the song and the voice once went into one name, and the later one won
+    if out.is_file():
+        try:
+            same = json.loads(made.read_text("utf-8"))["sha256"] == _sha256_file(src)
+        except (OSError, ValueError, KeyError):
+            same = False
+        if not same:
+            free = out.with_name(f"{src.stem}_48k_{_sha256_file(src)[:6]}.wav")  # belongs to this very file: a new mix under the old name gets a new one
+            raise FileExistsError(f"{out} 已经有了，不是从现在这份 {src.name} 转出来的，或者查不到。换个名字：--out {free}")
 
     src_info = inspect_master(src)
     src_sha_before = src_info["sha256"]
 
-    if src_info["sample_rate"] == 48000 and not copy_if_48k:
+    fits = src_info["sample_rate"] == 48000 and src_info["channels"] == 2  # the two things `beats files` asks for
+    if fits and not copy_if_48k:
         return {
             "converted": False,
             "reason": "source_already_48000_hz",
@@ -405,7 +416,8 @@ def make_work_master(
         }
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    if src_info["sample_rate"] == 48000 and copy_if_48k:
+    half = out.with_name(f".{out.stem}.half.wav")  # the power may go while it is written: the name he uses only ever holds a whole file
+    if src_info["sample_rate"] == 48000:
         cmd = [
             str(FFMPEG),
             "-nostdin",
@@ -416,13 +428,14 @@ def make_work_master(
             "-i",
             str(src),
             "-vn",
+            *(["-af", "pan=stereo|c0=c0|c1=c0"] if src_info["channels"] == 1 else []),  # the same voice on both sides, not one sample louder or softer
             "-c:a",
             "pcm_f32le",
             "-ar",
             "48000",
             "-ac",
             "2",
-            str(out),
+            str(half),
         ]
     else:
         cmd = [
@@ -436,14 +449,14 @@ def make_work_master(
             str(src),
             "-vn",
             "-af",
-            "aresample=48000:resampler=soxr:precision=28",
+            "aresample=48000:resampler=soxr:precision=28" + (",pan=stereo|c0=c0|c1=c0" if src_info["channels"] == 1 else ""),
             "-c:a",
             "pcm_f32le",
             "-ar",
             "48000",
             "-ac",
             "2",
-            str(out),
+            str(half),
         ]
 
     proc = sp.run(
@@ -463,17 +476,21 @@ def make_work_master(
     if src_sha_after != src_sha_before:
         raise RuntimeError("CRITICAL: source master hash changed during work-master conversion!")
 
-    work_info = inspect_master(out)
+    work_info = inspect_master(half)
     if work_info["sample_rate"] != 48000 or work_info["channels"] != 2:
         raise RuntimeError(f"Unexpected work-master format: {work_info}")
     if work_info["codec_name"] != "pcm_f32le":
         raise RuntimeError(f"Work-master must be pcm_f32le, got {work_info['codec_name']}")
+    made.write_text(json.dumps({"source": str(src.resolve()), "sha256": src_sha_before}, ensure_ascii=False), "utf-8", newline="\n")
+    os.replace(half, out)  # after its note, so that no file is ever without one
+    work_info = inspect_master(out)
 
     return {
-        "converted": src_info["sample_rate"] != 48000,
+        "converted": not fits,
         "reason": "resampled_soxr_precision28_f32le"
         if src_info["sample_rate"] != 48000
-        else "copied_48k_f32le",
+        else "copied_48k_f32le" if fits
+        else "two_channels_f32le",
         "source_unchanged": True,
         "active_master_path": str(out.resolve()),
         "source": src_info,
@@ -982,9 +999,27 @@ def validate_song_json(song_data: Mapping[str, Any]) -> tuple[bool, list[str]]:
     return (len(errors) == 0, errors)
 
 
+def _before(path: Path) -> dict[str, Any]:
+    """What a song.json says now. The program writes these files again and again, and a person writes into them in between."""
+    if not path.is_file():
+        return {}
+    try:
+        old = json.loads(path.read_text(encoding="utf-8-sig"))
+    except ValueError:
+        old = None
+    if not isinstance(old, dict):
+        raise ValueError(f"{path} 读不懂，先改好它，或者换个名字留着，再跑这条命令")
+    return old
+
+
+def _hand_written(old: Mapping[str, Any]) -> dict[str, Any]:
+    """The sections and lyric lines somebody wrote into the time table; the program's own draft is not among them."""
+    mine = {"sections": [s for s in old.get("sections") or () if not (isinstance(s, Mapping) and s.get("draft"))], "cues": old.get("cues")}
+    return {k: v for k, v in mine.items() if v}
+
+
 def build_song_json(
     wav_path: str | os.PathLike[str],
-    out_json: str | os.PathLike[str] | None = None,
     *,
     fps: int = 24,
     lrc_path: str | os.PathLike[str] | None = None,
@@ -1218,10 +1253,48 @@ def build_song_json(
     ok, errs = validate_song_json(song_doc)
     if not ok:
         raise ValueError(f"Generated song.json failed validation: {', '.join(errs)}")
-
-    if out_json is not None:
-        _write_json_lf(Path(out_json), song_doc)
     return song_doc
+
+
+def _sound(path: Path) -> tuple[int, int, int]:
+    """(sample rate, channels, samples) of a sound file."""
+    out = sp.run([str(FFPROBE), "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate,channels,duration_ts", "-of", "json", str(path)],
+                 capture_output=True, text=True, encoding="utf-8", errors="replace", env=_subproc_env(), creationflags=CREATE_NO_WINDOW, check=False)
+    streams = json.loads(out.stdout or "{}").get("streams") or []
+    if not streams:
+        raise ValueError(f"{path.name} 里没有声音，或者读不出来")
+    return int(streams[0]["sample_rate"]), int(streams[0]["channels"]), int(streams[0]["duration_ts"])
+
+
+def name_recordings(project_dir: Path, files: Mapping[str, str | os.PathLike[str]]) -> dict[str, Any]:
+    """Write the film's own song.json: which recordings it is cut from. Paths, sizes and fingerprints come from the files, nobody copies them by hand.
+
+    What the file said before stays only for the very same recordings: word timing and cuts of another one would put her mouth on the wrong words.
+    """
+    if missing := {"vocals", "master"} - files.keys():
+        raise ValueError(f"还缺 {'、'.join(sorted(missing))}")
+    inputs, frames = {}, []
+    for key, given in files.items():
+        path = Path(given).resolve()
+        if not path.is_file():
+            raise FileNotFoundError(f"找不到 {path}")
+        if key != "timing":
+            rate, channels, samples = _sound(path)
+            if (rate, channels) != (48000, 2):
+                new = Path(project_dir) / "audio" / f"{path.stem}_48k.wav"
+                raise ValueError(f'{path.name} 是 {rate} Hz、{channels} 声道，要 48000 Hz、2 声道。先跑 LMV.cmd beats work-master "{path}" --out "{new}"，后面都用转出来的那份')
+            frames.append(song_frames(samples))
+        inputs[key] = {"path": path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else str(path), "sha256": _sha256_file(path), "bytes": path.stat().st_size}
+    target = Path(project_dir) / "song.json"
+    old = _before(target)
+    had = old.get("inputs") or {}
+    same = all((had.get(k) or {}).get("sha256") == inputs[k]["sha256"] for k in ("vocals", "master"))
+    left = [] if same else [f"逐字时间 {Path(had['timing']['path']).name}"] if "timing" in had and "timing" not in inputs else []
+    left += [] if same else [f"切段 {name}" for name in old.get("segments") or {} if name != "whole"]
+    doc = {**(old if same else {}), "fps": 24, "inputs": {**(had if same else {}), **inputs}}
+    doc["segments"] = {**((old.get("segments") or {}) if same else {}), "whole": {"start": 0, "frames": min(frames)}}
+    _write_json_lf(target, doc)
+    return {"file": str(target), "frames": min(frames), "apart": max(frames) - min(frames), "inputs": doc["inputs"], "left": left}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -1230,7 +1303,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     os.environ["PIP_CACHE_DIR"] = str(ROOT / "var" / "cache" / "pip")
     parser = argparse.ArgumentParser(
         prog="beats.py",
-        description="LMV 7.0 song master inspection, work-master conversion, song.json & audio.json.",
+        description="LMV song master inspection, work-master conversion, song.json & audio.json.",
     )
     sub = parser.add_subparsers(dest="cmd")
 
@@ -1259,6 +1332,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_sg.add_argument("--first-beat", type=float, default=0.0)
     p_sg.add_argument("--json", action="store_true")
 
+    p_fl = sub.add_parser("files", help="写下这部片子用哪几个录音：干声、母带、逐字时间")
+    p_fl.add_argument("--project", required=True)
+    p_fl.add_argument("--vocals", required=True)
+    p_fl.add_argument("--master", required=True)
+    p_fl.add_argument("--timing")
+
     p_val = sub.add_parser("validate", help="Validate an existing song.json")
     p_val.add_argument("song_json")
     p_val.add_argument("--json", action="store_true")
@@ -1284,6 +1363,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(json.dumps(res, ensure_ascii=False, indent=2))
             else:
                 wm = res["work_master"]
+                if res["active_master_path"] != str(Path(args.out_wav).resolve()):
+                    print(f"这份已经是 48000 Hz、2 声道，不用转，没有写新文件。后面就用原来这份：{res['active_master_path']}")
                 print(
                     f"work-master | converted={res['converted']} | active={res['active_master_path']} "
                     f"| sr={wm['sample_rate']} codec={wm['codec_name']} samples={wm['total_samples']}"
@@ -1309,13 +1390,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         if args.cmd == "song":
+            target = Path(args.out_json)
+            old = _before(target)
             doc = build_song_json(
                 args.wav_path,
-                args.out_json,
                 lrc_path=args.lrc_path,
                 bpm=args.bpm,
                 first_beat_s=args.first_beat,
             )
+            mine, same = _hand_written(old), old.get("master_sha256") == doc["master_sha256"]
+            doc |= mine if same else {}
+            aside = target.with_name(f"{target.stem}.{_sha256_file(target)[:8]}.json") if old and old != doc else None
+            if aside:  # lip closures and words may have been put right by hand too, and nothing says which
+                _write_json_lf(aside, old)
+            _write_json_lf(target, doc)
             summary = {
                 "out_json": str(Path(args.out_json).resolve()),
                 "total_frames": doc["total_frames"],
@@ -1330,6 +1418,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                     f"song.json | frames={doc['total_frames']} | closures={len(doc['closures'])} "
                     f"| confirmed={doc['confirmed_by_owner']} | tracks={summary['track_counts']}"
                 )
+                if mine:
+                    names = "、".join({"sections": "段落", "cues": "歌词行"}[k] for k in mine)
+                    print(f"还是同一份录音，写好的{names}留着" if same else f"换了一份录音。写好的{names}是照旧录音写的，没有带过来")
+                if aside:
+                    print(f"原来那份另存在 {aside}")
+            return 0
+
+        if args.cmd == "files":
+            import lmv
+            done = name_recordings(lmv.resolve_project_dir(args.project), {k: v for k in ("vocals", "master", "timing") if (v := getattr(args, k))})
+            print(f"写好了：{done['file']}，整首 {done['frames']} 帧")
+            print("；".join(f"{zh}：{Path(done['inputs'][k]['path']).name if k in done['inputs'] else '没有'}" for k, zh in (("vocals", "干声"), ("master", "母带"), ("timing", "逐字时间"))))
+            if done["left"]:
+                print(f"录音换了。这些是照旧录音写的，没有带过来：{'、'.join(done['left'])}。新录音有逐字时间，就加上 --timing 再跑一次")
+            if done["apart"] > 24:
+                print(f"干声和母带长度差 {done['apart'] / 24:.1f} 秒，多半不是同一版，先听一遍开头对不对得上")
             return 0
 
         if args.cmd == "validate":

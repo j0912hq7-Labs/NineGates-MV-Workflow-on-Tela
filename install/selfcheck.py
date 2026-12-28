@@ -10,8 +10,8 @@ PowerShell edition found, each time in a plain path and in a path with a space a
 It checks where files land; that a second run changes nothing; that a changed file is put back; that
 nothing is trusted because it merely exists; that models need a licence confirmation; that a tampered
 archive, an escaping archive path or a manifest that points outside the workspace stops the run; that
-wrong arguments exit with 2; and that `LMV.cmd status` and `LMV.cmd check` say what is missing instead
-of failing, and pass once everything is in place.
+wrong arguments exit with 2; and that `LMV.cmd next`, `LMV.cmd status --all` and `LMV.cmd check` say what
+is missing instead of failing, and pass once everything is in place.
 
 What it cannot check: the real downloads, the real archives' bytes, and anything that needs a GPU.
 """
@@ -141,7 +141,7 @@ def lmv(ws: Path, *args: str) -> tuple[int, str]:
 
 
 def first_commands(ws: Path, reg_path: Path) -> None:
-    """Put stand-in files where the missing models would be, try status and check, then take them away again."""
+    """Put stand-in files where the missing models would be, try next, status and check, then take them away again."""
     saved = reg_path.read_bytes()
     reg = json.loads(saved.decode("utf-8"))
     made: list[Path] = []
@@ -156,8 +156,11 @@ def first_commands(ws: Path, reg_path: Path) -> None:
                 made.append(p)
             row.update({"bytes": p.stat().st_size, "sha256": digest(p)})
         reg_path.write_text(json.dumps(reg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        rc, out = lmv(ws, "status")
-        check("装齐以后 status 能跑（没有项目、没有角色 LoRA）", rc == 0 and "Tela" in out, f"rc={rc} {out[-500:]}")
+        rc, out = lmv(ws, "next")
+        check("装齐以后 next 能跑，不再说缺什么（没有项目、没有角色 LoRA）", rc == 0 and "开一部" in out and "还没装齐" not in out
+              and "Traceback" not in out, f"rc={rc} {out[-500:]}")
+        rc, out = lmv(ws, "status", "--all")
+        check("装齐以后 status --all 能跑", rc == 0 and "Tela" in out, f"rc={rc} {out[-500:]}")
         rc, out = lmv(ws, "check")
         check("装齐以后 check 能跑，可选项不算缺", rc == 0 and "verified" in out, f"rc={rc} {out[-500:]}")
     finally:
@@ -183,7 +186,7 @@ def one_pass(shell: str, real: dict, fancy: bool) -> None:
     for entry in (".claude/skills/lmv-tela/SKILL.md", ".agents/skills/lmv-tela/SKILL.md"):
         (ws / entry).unlink(missing_ok=True)
 
-    rc, out = lmv(ws, "status")
+    rc, out = lmv(ws, "next")
     check("还没装运行环境：LMV.cmd 说先跑 install.cmd", rc == 2 and "install.cmd" in out, f"rc={rc} {out[-300:]}")
 
     # ---- first install
@@ -213,8 +216,10 @@ def one_pass(shell: str, real: dict, fancy: bool) -> None:
           and stamp["files"].get("bin/tela.exe") == hashlib.sha256(b"tela-exe").hexdigest()
           and any(b.get("name") == "python.exe" and len(b.get("sha256", "")) == 64 for b in pystamp.get("binaries") or []))
 
-    rc, out = lmv(ws, "status")
-    check("模型没装：status 说缺什么、怎么装", rc == 2 and "install.cmd -Models" in out and "Traceback" not in out, f"rc={rc} {out[-400:]}")
+    rc, out = lmv(ws, "next")
+    check("模型没装：next 说缺什么、怎么装，不拦不用显卡的活", rc == 0 and "install.cmd -Models" in out and "Traceback" not in out, f"rc={rc} {out[-400:]}")
+    rc, out = lmv(ws, "status", "--all")
+    check("模型没装：status --all 停下并说缺什么", rc == 2 and "install.cmd -Models" in out and "Traceback" not in out, f"rc={rc} {out[-400:]}")
 
     # ---- second run, and runs that must repair
     def snapshot() -> dict[str, int]:

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lmv.local/schemas/8.0/refs.schema.json",
+  "title": "LMV Reference Pack (refs.json)",
+  "type": "object",
+  "minProperties": 1,
+  "additionalProperties": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["file", "sha256", "role", "covers"],
+    "properties": {
+      "file": {"type": "string", "minLength": 1},
+      "sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+      "role": {"type": "string", "enum": ["face", "body", "side", "hand", "garment"]},
+      "covers": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "string",
+          "enum": ["正脸", "左三分", "右三分", "左侧脸", "右侧脸", "背面", "全身", "上身", "手", "衣服"]
+        }
+      },
+      "eyes": {"type": "string", "enum": ["看镜头", "看画左", "看画右", "看下", "看上", "闭"]},
+      "note": {"type": "string"}
+    }
+  }
+}

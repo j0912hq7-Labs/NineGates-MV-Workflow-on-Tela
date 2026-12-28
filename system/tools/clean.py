@@ -1,4 +1,4 @@
-"""LMV 7.0 Strictly Non-Destructive Cleanup Planner (`clean.py`).
+"""LMV Strictly Non-Destructive Cleanup Planner (`clean.py`).
 
 ONLY supports `--plan` (zero file deletions, zero renames, zero mutations).
 Explicitly refuses any `--execute` / `--delete` / `--purge` flag and directs to owner approval
@@ -251,13 +251,30 @@ def _extract_refs_from_approval_obj(
             )
 
 
-def _load_project_selected_refs(root: Path) -> tuple[set[str], set[str]]:
-    """Return `(selected_job_names, selected_sha256s)` across `version_states` & active `evaluate_approvals`."""
+FILMS = ("preview_master", "master", "clean_master", "delivery_mp4")
+
+
+def _homes(row: sqlite3.Row, project: Path) -> list[Path]:
+    """Where the files behind a row of the ledger lie. The row of a sequence names only its list; the frames lie somewhere else."""
+    raw = Path(str(row["path"] or ""))
+    try:
+        told = json.loads(row["metadata_json"] or "{}")
+    except ValueError:
+        told = {}
+    found = [raw if raw.is_absolute() else project / raw]
+    found += [Path(str(told[k])) for k in ("sequence_dir", "out_dir") if told.get(k)] + [Path(str(told[k])).parent for k in ("sequence_pattern", "pattern") if told.get(k)]
+    return [p.resolve() for p in found]
+
+
+def _load_project_selected_refs(root: Path) -> tuple[set[str], set[str], set[Path], list[str]]:
+    """(names of selected jobs, fingerprints, files and folders that a film or a choice of his stands on, ledgers that could not be read)."""
     selected_jobs: set[str] = set()
     selected_shas: set[str] = set()
+    kept: set[Path] = set()
+    unreadable: list[str] = []
     projects_dir = root / "projects"
     if not projects_dir.is_dir():
-        return selected_jobs, selected_shas
+        return selected_jobs, selected_shas, kept, unreadable
 
     jobs_dir = root / "var" / "jobs"
     known_jobs = (
@@ -331,17 +348,16 @@ def _load_project_selected_refs(root: Path) -> tuple[set[str], set[str]]:
                             )
 
                 if "artifacts" in tables:
-                    art_rows = conn.execute(
-                        "SELECT path, sha256, parent_sha256s_json FROM artifacts;"
-                    ).fetchall()
+                    art_rows = conn.execute("SELECT * FROM artifacts;").fetchall()
+                    # A film that still exists keeps everything it was made of, whether or not he has said yes to it yet.
+                    selected_shas |= {str(r["sha256"]).lower() for r in art_rows if r["kind"] in FILMS and any(p.exists() for p in _homes(r, db_file.parent))}
                     parent_map: dict[str, list[str]] = {}
-                    path_by_sha: dict[str, list[str]] = {}
+                    row_by_sha: dict[str, list[sqlite3.Row]] = {}
                     for r in art_rows:
                         s_val = str(r["sha256"] or "").strip().lower()
-                        p_val = str(r["path"] or "")
                         if not s_val:
                             continue
-                        path_by_sha.setdefault(s_val, []).append(p_val)
+                        row_by_sha.setdefault(s_val, []).append(r)
                         try:
                             plist = json.loads(r["parent_sha256s_json"] or "[]")
                         except ValueError:
@@ -361,18 +377,85 @@ def _load_project_selected_refs(root: Path) -> tuple[set[str], set[str]]:
                                 queue.append(par)
 
                     for s_val in selected_shas:
-                        for p_str in path_by_sha.get(s_val, ()):
-                            norm = p_str.replace("\\", "/")
-                            if "var/jobs/" in norm:
-                                after = norm.split("var/jobs/", 1)[1].split("/", 1)[0]
-                                if after:
-                                    selected_jobs.add(after)
+                        for r in row_by_sha.get(s_val, ()):
+                            kept.update(_homes(r, db_file.parent))
             finally:
                 conn.close()
         except (sqlite3.Error, RuntimeError, ValueError):
-            continue
+            unreadable.append(db_file.parent.relative_to(projects_dir).as_posix())
 
-    return selected_jobs, selected_shas
+    return selected_jobs, selected_shas, kept, unreadable
+
+
+def _named(project: Path) -> set[Path]:
+    """The files that the tables of a film name: its references, its edit list, its sheets with their control pictures, its credits. They are in use whether or not anything was made with them yet."""
+    import sheet
+    tables, found = [project / n for n in ("refs.json", "edit.json", "credits.json")], set()
+    try:
+        tables += [p for shot in sheet.shot_ids(project) for p in (sheet.layout(project)["sheets"] / shot).glob("*.json")]
+    except (OSError, ValueError):
+        pass
+    todo: list[Any] = []
+    for table in tables:
+        try:
+            todo.append(json.loads(table.read_text("utf-8-sig")))
+        except (OSError, ValueError):
+            continue
+    while todo:
+        value = todo.pop()
+        if isinstance(value, dict):
+            todo += value.values()
+        elif isinstance(value, list):
+            todo += value
+        elif isinstance(value, str) and 3 < len(value) < 400 and ("/" in value or "\\" in value or "." in value):
+            for home in (project, ROOT):
+                try:
+                    at = (home / value).resolve()
+                    at = at.parent / "*" if "#" in at.name or "%" in at.name else at
+                    if (at.parent if at.name == "*" else at).exists() and at.is_relative_to(ROOT / "var"):
+                        found.add(at)
+                except (OSError, ValueError):
+                    continue
+    return found
+
+
+def _open_work(root: Path) -> tuple[dict[str, str], dict[str, str], set[Path], dict[Path, str]]:
+    """({job: why it has to stay}, {job: the card on which he saw it and took another}, files a film at work stands on, {what a power cut left: why it is of no use}). A job is in use as long as a question about it is
+    open, a wish of his about it is owed, or a later one starts from it; whether it was chosen says nothing about that."""
+    import film as fm
+    import flow
+    stays: dict[str, str] = {}
+    seen: dict[str, str] = {}
+    used: set[Path] = set()
+    left: dict[Path, str] = {}
+    for db in sorted((root / "projects").glob("*/state.db")):
+        if not state_db.is_strict(db.parent) or not state_db.has_table(db.parent, "shoots"):
+            continue
+        film = fm.Film(db.parent)
+        left |= flow.leftovers(film)[1]
+        if not film.delivered:
+            used |= _named(db.parent)
+            for row in fm.rows(db.parent, "SELECT * FROM artifacts WHERE kind IN ('layer', 'graphics_mov', 'matte')"):
+                used.update(_homes(row, db.parent))
+        for card in film.cards:
+            for job in (i["job"] for i in card.items if i.get("job")):
+                if film.open(card):
+                    stays[job] = f"{card.code} 还在等他回"
+                else:
+                    seen[job] = card.code
+        for what, kind in fm.PICKED.items():
+            for shot in film.shots:
+                stays |= {s.job: "还没给他看过" for s in film.unseen(what, shot)}
+                last = film.last(kind, shot)
+                if last and not last.yes and last.note:
+                    stays |= {i["job"]: f"他看了 {last.card.code} 说“{last.note}”，还要照着改" for i in last.card.items if i.get("job") and i.get("shot", shot) == shot}
+        first = {s.job: s.recipe["init"]["job"] for s in film.shoots if s.recipe.get("init")}
+        todo = list(stays)
+        while todo:
+            if (base := first.get(todo.pop())) and base not in stays:
+                stays[base] = "后面那张是从它改的"
+                todo.append(base)
+    return stays, seen, used, left
 
 
 def match_hard_denylist(item_path: Path, root: Path, registered_paths: set[Path]) -> str | None:
@@ -415,7 +498,9 @@ def build_cleanup_plan(
 
     registered_paths = _load_registered_paths(root)
     failure_jobs = _load_failure_referenced_jobs(root)
-    selected_jobs, selected_shas = _load_project_selected_refs(root)
+    selected_jobs, selected_shas, kept, unreadable = _load_project_selected_refs(root)
+    stays, seen, used, left = _open_work(root) if root == ROOT.resolve() and not unreadable else ({}, {}, set(), {})
+    kept |= used
 
     candidates: list[dict[str, Any]] = []
     protected_skipped: list[dict[str, Any]] = []
@@ -435,10 +520,26 @@ def build_cleanup_plan(
                 )
                 continue
 
+            if entry.resolve().parent in kept or any(p.is_relative_to(entry.resolve()) for p in kept):
+                protected_skipped.append(
+                    {"path": str(entry), "category": sub_rel, "reason": "里面有片子用到的、或者他选过的文件"}
+                )
+                continue
+
+            if unreadable:
+                protected_skipped.append(
+                    {"path": str(entry), "category": sub_rel, "reason": f"{'、'.join(unreadable)} 的账本打不开，不知道它用了哪些，先都不列"}
+                )
+                continue
+
             if active_job_name and entry.name == active_job_name:
                 protected_skipped.append(
                     {"path": str(entry), "category": sub_rel, "reason": "当前持有 gpu.lock 正在运行的作业"}
                 )
+                continue
+
+            if sub_rel == "var/jobs" and (entry.name in stays or entry.name.startswith(".")):
+                protected_skipped.append({"path": str(entry), "category": sub_rel, "reason": stays.get(entry.name, "程序自己记事用的")})
                 continue
 
             if sub_rel == "var/jobs":
@@ -539,12 +640,19 @@ def build_cleanup_plan(
                     "logical_bytes": l_bytes,
                     "exfat_512k_bytes": a_bytes,
                     "reason": (
-                        f"未入选且无审片/失败库引用的超期作业 (>{min_age_days:g}d)"
+                        f"他看过，没选（{seen[entry.name]}）"
+                        if sub_rel == "var/jobs" and entry.name in seen
+                        else f"没给他看过，哪部片子都没用到，放了 {age_days:.0f} 天"
                         if sub_rel == "var/jobs"
                         else f"{sub_rel} 历史临时渲染产物"
                     ),
                 }
             )
+
+    for half, why in sorted(left.items()):
+        n, logical, allocated, newest = _measure_tree(half)
+        candidates.append({"path": str(half), "name": half.name, "category": "断电留下的", "age_days": round(max(0.0, (now_ts - newest) / 86400.0), 2),
+                           "file_count": n, "logical_bytes": logical, "exfat_512k_bytes": allocated, "reason": why})
 
     total_logical = sum(c["logical_bytes"] for c in candidates)
     total_exfat = sum(c["exfat_512k_bytes"] for c in candidates)
@@ -599,7 +707,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     ap = argparse.ArgumentParser(
         prog="clean.py",
-        description="LMV 7.0 非破坏性只读清理计划生成器（仅支持 --plan，永不删除任何文件）",
+        description="LMV 非破坏性只读清理计划生成器（仅支持 --plan，永不删除任何文件）",
     )
     ap.add_argument("--plan", action="store_true", help="生成只读清理候选清单（必填）")
     ap.add_argument("--root", default=str(ROOT), help="LMV 工作区根目录（默认 <LMV>）")

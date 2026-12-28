@@ -1,4 +1,4 @@
-"""LMV 7.0 Waveform Cross-Correlation, Bilabial Checkpoint Analyzer & Cut-to-Beat Report.
+"""LMV Waveform Cross-Correlation, Bilabial Checkpoint Analyzer & Cut-to-Beat Report.
 
 Implements Canonical Spec v2.0 Ch 6.1, Ch 7.3, Ch 11.8 #3, and Appendix C (F10):
 - `waveform_xcorr`: decodes mono float32 PCM via local FFmpeg and computes FFT waveform
@@ -952,7 +952,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     os.environ["PIP_CACHE_DIR"] = str(ROOT / "var" / "cache" / "pip")
     parser = argparse.ArgumentParser(
         prog="align.py",
-        description="LMV 7.0 FFT waveform cross-correlation, bilabials, and cut-beat report.",
+        description="LMV FFT waveform cross-correlation, bilabials, and cut-beat report.",
     )
     sub = parser.add_subparsers(dest="cmd")
 

@@ -1,4 +1,4 @@
-"""LMV 7.0 Delivery Encoder & 10-Item Section 11.8 Read-Only Self-Check (`deliver.py`).
+"""LMV Delivery Encoder & 10-Item Section 11.8 Read-Only Self-Check (`deliver.py`).
 
 Responsibilities:
   1. Pre-encode & post-encode release gate enforcement (`state_db.gate('master_to_deliver', ...)`)
@@ -53,8 +53,9 @@ import shutil
 import struct
 import subprocess as sp
 import sys
+import tempfile
 import time
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Collection, Mapping, Sequence
 
 TOOLS_DIR = Path(__file__).resolve().parent
 ROOT = TOOLS_DIR.parents[1]
@@ -67,8 +68,12 @@ for _p in (str(TOOLS_DIR), str(QC_LIB)):
 import cv2  # type: ignore[import-not-found]
 import numpy as np  # type: ignore[import-not-found]
 
+import film as fm
 import job_proc
+import reel
+import rights
 import state_db
+import words
 
 os.environ.update(job_proc.temp_env(ROOT))
 
@@ -192,7 +197,7 @@ def _assert_not_immutable_delivered_master(
     if target.is_dir():
         raise PermissionError(f"输出路径已存在且为目录，拒绝覆盖: {target}")
     if forbid_any_existing_delivery:
-        raise PermissionError(f"交付母版与成片只读，严禁覆盖已存在的文件: {target} (Hard Rule 19)")
+        raise PermissionError(f"交付母版与成片只读，严禁覆盖已存在的文件: {target}。换一个 --out 名字再跑 (Hard Rule 19)")
     if not os.access(target, os.W_OK):
         raise PermissionError(f"交付母版或只读文件严禁覆盖: {target} (Hard Rule 19)")
 
@@ -783,7 +788,10 @@ def render_ai_label_png(
     _assert_not_immutable_delivered_master(safe_out_png, None)
     safe_out_png.parent.mkdir(parents=True, exist_ok=True)
     bgra = np.stack([rgba[..., 2], rgba[..., 1], rgba[..., 0], rgba[..., 3]], axis=-1)
-    cv2.imwrite(str(safe_out_png), bgra)
+    ok, png = cv2.imencode(".png", bgra)  # imwrite cannot open a path with Chinese in it, and says nothing
+    if not ok:
+        raise RuntimeError(f"PNG encode failed: {safe_out_png}")
+    safe_out_png.write_bytes(png.tobytes())
     return {"min_required_px": min_h, "rendered_height_px": glyph_bbox_h}
 
 
@@ -952,9 +960,11 @@ def verify_credits_completeness(
     credits_path: Path | None,
     *,
     require_release_ok: bool = True,
+    only: Collection[str] | None = None,
 ) -> tuple[bool, list[str], dict[str, Any]]:
+    """`only`: the fingerprints of what the film is made of. A row about something else says nothing about this film."""
     if credits_path is None or not credits_path.is_file():
-        return False, [f"缺少 credits.json 署名与资产授权清单 ({credits_path})"], {"count": 0}
+        return True, [], {"count": 0}  # nothing borrowed; a borrowed thing that is written nowhere is stopped by its unknown origin
     try:
         data = json.loads(credits_path.read_text(encoding="utf-8"))
     except ValueError as exc:
@@ -969,10 +979,14 @@ def verify_credits_completeness(
         if not isinstance(item, Mapping):
             errors.append(f"credits.json assets[{idx}] 不是对象")
             continue
+        if only is not None and item.get("sha256") and str(item["sha256"]).lower() not in only:
+            continue
         label = str(item.get("id") or item.get("title") or f"assets[{idx}]")
         for req_k in ("title", "author", "license", "release_ok"):
             if not str(item.get(req_k, "")).strip():
                 errors.append(f"credits.json {label} 缺少必填字段 {req_k!r}")
+        if not any(str(item.get(k) or "").strip() for k in ("source_url", "source")):
+            errors.append(f"credits.json {label} 没写从哪来：source_url 写网址；没有网址的写 source，谁做的（云端做的写明哪家、传了什么、凭他哪句话）")
         rel_ok = str(item.get("release_ok", "")).strip()
         if require_release_ok and rel_ok != "可":
             errors.append(f"credits.json {label} release_ok={rel_ok!r} != '可' (12.4)")
@@ -1026,6 +1040,7 @@ def audit_release_lineage_and_compliance(
 
     # Walk state.db artifact lineage if available
     if project_dir is not None and master_sha256 is not None and (project_dir / "state.db").is_file():
+        rights.look_again(project_dir, [master_sha256], "release")
         lineage = state_db.inspect_lineage(project_dir, master_sha256)
         all_shas = [master_sha256] + list(lineage.get("ancestors", []))
         conn = state_db.connect(project_dir, init_schema=False)
@@ -1038,7 +1053,7 @@ def audit_release_lineage_and_compliance(
                     errors.append(f"release_lineage: 未登记祖先哈希 {s_sha[:16]}")
                     continue
                 if str(row["license_tier"]) != "release":
-                    errors.append(f"release_lineage: 产物 {row['path']} license_tier={row['license_tier']!r} != 'release'")
+                    errors.append(f"release_lineage: {reel.name(row)} 是片子只给他自己看的时候登记的，不能放进公开版。照原来的命令重新出一次")
                 try:
                     meta = json.loads(row["metadata_json"] or "{}")
                 except ValueError:
@@ -1063,38 +1078,15 @@ def audit_release_lineage_and_compliance(
         finally:
             conn.close()
 
-    c_ok, c_errs, c_det = verify_credits_completeness(credits_path, require_release_ok=True)
+    made_of = rights.in_film(project_dir, master_sha256) if project_dir is not None and master_sha256 is not None and (project_dir / "state.db").is_file() else None
+    c_ok, c_errs, c_det = verify_credits_completeness(credits_path, require_release_ok=True, only=made_of)
     if not c_ok:
         errors.extend(c_errs)
-
-    # Section 11.10 compliance check (region_ok + ai_label)
-    comp_det: dict[str, Any] = {}
-    if compliance_path is None or not compliance_path.is_file():
-        errors.append(
-            f"missing_11_10_compliance: release 交付必须提供 11.10 合规清单 ({compliance_path})，确认 region_ok 与 ai_label"
-        )
+    if project_dir is not None:
+        errors += [f"{g.him}（{g.you}）" for g in rights.gaps(project_dir, None, compliance_path, 'release') if g.you not in "；".join(c_errs)]
     else:
-        try:
-            comp = json.loads(compliance_path.read_text(encoding="utf-8"))
-        except ValueError as exc:
-            comp = {}
-            errors.append(f"11.10 compliance JSON 解析失败: {exc}")
-        if isinstance(comp, Mapping):
-            comp_det = dict(comp)
-            if comp.get("region_ok") is not True:
-                errors.append("11.10 region_ok 未通过: MiniMax H3 地域与授权未确认 (Section 11.10 #2)")
-            written_reply = str(comp.get("license_reply_ref", "")).strip()
-            owner_quote = str(comp.get("owner_quote", "")).strip()
-            forum_url = str(comp.get("official_reply_url", "")).strip()
-            forum_date = str(comp.get("official_reply_verified_date", "")).strip()
-            if not written_reply:
-                if not ("按官方答复先发" in owner_quote and forum_url and forum_date and comp.get("in_permitted_region") is True):
-                    errors.append(
-                        "11.10 #2 地区放行依据不足: 未收到书面许可回信时，必须满足人与电脑在许可地域内、"
-                        "记录用户原话 '按官方答复先发' 及官方讨论帖网址与复核日期"
-                    )
-            if not comp.get("ai_label"):
-                errors.append("11.10 #5 缺少 ai_label 披露配置")
+        errors += [f"{g.him}（{g.you}）" for g in rights.maker(None, compliance_path)] if compliance_path is not None else []
+    comp_det = fm.recall(compliance_path) if compliance_path is not None else {}
 
     return len(errors) == 0, errors, {"checked_models": checked_models, "credits": c_det, "compliance": comp_det}
 
@@ -1196,12 +1188,14 @@ def run_checks_11_8(
         raise ValueError(f"Invalid license_tier={eff_tier!r}")
 
     edit_data: dict[str, Any] | None = None
+    ej_p: Path | None = None
     if edit_json is not None:
         ej_p = Path(edit_json).resolve()
         if ej_p.is_file():
-            edit_data = json.loads(ej_p.read_text(encoding="utf-8"))
-    elif p_dir is not None and (p_dir / "edit.json").is_file():
-        edit_data = json.loads((p_dir / "edit.json").read_text(encoding="utf-8"))
+            edit_data = json.loads(ej_p.read_text(encoding="utf-8-sig"))
+    elif p_dir is not None and (made_edit := edit_of(p_dir, state_db.sha256_file(target))):
+        ej_p = made_edit
+        edit_data = json.loads(made_edit.read_text(encoding="utf-8-sig"))
 
     eff_tail = int(tail_frames) if tail_frames is not None else int((edit_data or {}).get("tail_frames", 0))
 
@@ -1212,7 +1206,7 @@ def run_checks_11_8(
         raise ValueError(f"Master WAV {wav} must have 1 audio stream")
     wav_sr = int(wav_a[0].get("sample_rate", 0))
     wav_samples = int(wav_a[0].get("duration_ts") or round(float(wav_a[0].get("duration", 0.0)) * max(wav_sr, 1)))
-    expected_frames = math.ceil(wav_samples / 2000) + eff_tail
+    expected_frames = fm.song_frames(wav_samples) + eff_tail
 
     # Probe target MP4 streams, format tags & per-frame timestamps/pict_types
     probe_main = _ffprobe(["-count_frames", "-show_streams", "-show_format"], target)
@@ -1549,15 +1543,15 @@ def run_checks_11_8(
     # Check 5: black_freeze_flash_jump
     # ------------------------------------------------------------------
     c5_issues: list[str] = []
-    # Respect tail_frames intentional black at song end
-    active_end = max(0, len(frame_p99_y) - eff_tail)
-    black_frames = [i for i in range(active_end) if frame_p99_y[i] <= 20.0]
+    # Black the edit list asks for is no fault, and neither is that it stands still
+    meant_black = fm.black_on_purpose(edit_data or {}) | set(range(max(0, len(frame_p99_y) - eff_tail), len(frame_p99_y)))
+    black_frames = [i for i in range(len(frame_p99_y)) if frame_p99_y[i] <= 20.0 and i not in meant_black]
 
     # Frozen spans: >= 6 consecutive frames with mean |dY| < 0.05
     frozen_spans: list[tuple[int, int]] = []
     run_start: int | None = None
     for idx, df in enumerate(frame_diff_mean):
-        if df < 0.05:
+        if df < 0.05 and idx not in meant_black:
             if run_start is None:
                 run_start = idx
         else:
@@ -1951,7 +1945,9 @@ def run_checks_11_8(
             if credits_json is not None
             else ((p_dir / "credits.json") if p_dir is not None else None)
         )
-        cr_ok, cr_errs, cr_det = verify_credits_completeness(cred_p, require_release_ok=True)
+        source_p = clean_p or arch_p
+        made_of = rights.in_film(p_dir, state_db.sha256_file(source_p)) if p_dir is not None and source_p is not None and source_p.is_file() and (p_dir / "state.db").is_file() else None
+        cr_ok, cr_errs, cr_det = verify_credits_completeness(cred_p, require_release_ok=True, only=made_of)
         if not cr_ok:
             c9_issues.extend(cr_errs)
 
@@ -2012,6 +2008,7 @@ def run_checks_11_8(
         "target": str(target),
         "master_wav": str(wav),
         "license_tier": eff_tier,
+        "edit_json": str(ej_p) if edit_data is not None else None,
         "all_ten_passed": all_ten_passed,
         "hard_blocked": hard_blocked,
         "checks": checks,
@@ -2040,46 +2037,6 @@ def _atomic_publish_no_overwrite(tmp_path: Path, dst_path: Path) -> None:
         raise ctypes.WinError(err_code, f"MoveFileExW failed publishing {tmp_path} -> {dst_path}")
 
 
-def _enforce_synthetic_test_guard(
-    project_dir: Path | None,
-    *,
-    out_path: Path | None = None,
-    input_paths: Sequence[Path | None] = (),
-) -> None:
-    """Enforce isolated `<LMV>\\var\\cache\\` scratch bounds on `--synthetic-test` even when `project_dir is None`."""
-    root_res = ROOT.resolve()
-    projects_root = (root_res / "projects").resolve()
-    jobs_root = (root_res / "var" / "jobs").resolve()
-    allowed_scratch_roots = ((root_res / "var" / "cache").resolve(), (root_res / "var" / "tmp").resolve())
-
-    def _check_one(p_val: Path, lbl: str, *, is_dir: bool) -> None:
-        resolved = _assert_safe_lmv_path(p_val, is_dir=is_dir, label=lbl)
-        if resolved == projects_root or resolved.is_relative_to(projects_root):
-            raise PermissionError(
-                f"--synthetic-test 严禁用于真实项目目录 ({lbl}={resolved})；真实项目必须经过 state.db 放行门禁！"
-            )
-        if resolved == jobs_root or resolved.is_relative_to(jobs_root):
-            raise PermissionError(f"--synthetic-test 严禁读写生产作业目录 ({lbl}={resolved})！")
-        if not any(resolved == sr or resolved.is_relative_to(sr) for sr in allowed_scratch_roots):
-            raise PermissionError(
-                f"--synthetic-test 仅限在隔离临时目录 <LMV>\\var\\cache\\ 内运行，拒绝路径 ({lbl}): {resolved}"
-            )
-        probe_dir = resolved if is_dir else resolved.parent
-        for anc in (probe_dir, *probe_dir.parents):
-            if anc == root_res or not anc.is_relative_to(root_res):
-                break
-            if (anc / "state.db").exists():
-                raise PermissionError(f"--synthetic-test 严禁绕过已存在的 state.db ({anc / 'state.db'})！")
-
-    if project_dir is not None:
-        _check_one(project_dir, "--project", is_dir=True)
-    if out_path is not None:
-        _check_one(out_path, "--out", is_dir=False)
-    for idx_in, inp in enumerate(input_paths):
-        if inp is not None:
-            _check_one(inp, f"input[{idx_in}]", is_dir=False)
-
-
 def _reject_if_preview_watermarked(project_dir: Path | None, master_path: Path, master_sha: str) -> None:
     """Unconditionally refuse any preview-watermarked rough cut (`is_preview_watermark`)."""
     if project_dir is not None and (project_dir / "state.db").is_file():
@@ -2101,6 +2058,24 @@ def _reject_if_preview_watermarked(project_dir: Path | None, master_path: Path, 
                 )
 
 
+def _encode(cmd: Sequence[str], env: Mapping[str, str], listen: Callable[[], bool | str]) -> None:
+    """Run the encoder and listen to him all the while: it takes minutes, and a word of his must not wait until the file is out."""
+    with tempfile.TemporaryFile(dir=env["TEMP"]) as told:
+        run = sp.Popen(cmd, stdin=sp.DEVNULL, stdout=told, stderr=told, env=env)
+        try:
+            while run.poll() is None:
+                time.sleep(0.2)
+                if (why := listen()) is not True:
+                    raise RuntimeError(f"没有压完，也没有留下文件：{why}")
+        finally:
+            if run.poll() is None:
+                run.kill()
+            run.wait()
+        told.seek(0)
+        if run.returncode:
+            raise RuntimeError(f"压缩出错：{told.read().decode('utf-8', 'replace').strip()[:500]}")
+
+
 def encode_platform_mp4(
     master_mov: Path,
     out_mp4: Path,
@@ -2108,6 +2083,7 @@ def encode_platform_mp4(
     aigc_json: str,
     max_gb: float | None = None,
     burn_ai_label: bool = False,
+    listen: Callable[[], bool | str] = lambda: True,
 ) -> dict[str, Any]:
     """Encode Appendix A16 H.264 High L4.1 MP4 (`setparams` BT.709, AAC 384k, `faststart`, `AIGC` tag)."""
     info = _ffprobe(["-count_frames", "-show_streams", "-show_format"], master_mov)
@@ -2226,9 +2202,7 @@ def encode_platform_mp4(
                 "null",
                 "NUL",
             ]
-            r1 = sp.run(cmd_p1, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
-            if r1.returncode != 0:
-                raise RuntimeError(f"2-pass H.264 pass 1 failed: {r1.stderr.strip()[:500]}")
+            _encode(cmd_p1, env, listen)
 
             cmd_p2 = [
                 str(FFMPEG_BIN),
@@ -2248,9 +2222,7 @@ def encode_platform_mp4(
                 *audio_and_mux_args,
                 str(out_mp4),
             ]
-            r2 = sp.run(cmd_p2, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
-            if r2.returncode != 0:
-                raise RuntimeError(f"2-pass H.264 pass 2 failed: {r2.stderr.strip()[:500]}")
+            _encode(cmd_p2, env, listen)
         else:
             cmd_1p = [
                 str(FFMPEG_BIN),
@@ -2266,9 +2238,7 @@ def encode_platform_mp4(
                 *audio_and_mux_args,
                 str(out_mp4),
             ]
-            r = sp.run(cmd_1p, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
-            if r.returncode != 0:
-                raise RuntimeError(f"Appendix A16 H.264 encode failed: {r.stderr.strip()[:500]}")
+            _encode(cmd_1p, env, listen)
 
         return {
             "mode": "2pass" if max_gb is not None else "crf14",
@@ -2301,6 +2271,203 @@ def _checks_map_for_state_gate(report_11_8: Mapping[str, Any], eff_tier: str) ->
     return out
 
 
+def preflight(
+    master_p: Path,
+    wav_p: Path,
+    p_dir: Path,
+    *,
+    eff_tier: str,
+    ej_p: Path | None = None,
+    clean_master: Any = None,
+    subtitle_files: Any = None,
+    subtitle_font: Any = None,
+    cred_p: Path | None = None,
+) -> dict[str, str]:
+    """The checks that can already be known from the master itself. The master card shows them before the user watches; the encoder repeats them."""
+    probe = run_checks_11_8(
+        master_p,
+        master_wav=wav_p,
+        project_dir=p_dir,
+        edit_json=ej_p,
+        archive_master=None,
+        clean_master=clean_master,
+        subtitle_files=subtitle_files,
+        subtitle_font=subtitle_font,
+        credits_json=cred_p,
+        license_tier=eff_tier,
+    )
+    return {k: probe["checks"][k]["status"] for k in (
+        "audio_master_sync", "loudness_true_peak", "black_freeze_flash_jump", "clean_master_ocr", "subtitles_check", "human_full_speed_watch")}
+
+
+CHECK_NAMES: dict[str, str] = {
+    "encode_spec": "编码", "color_tags": "颜色标签", "audio_master_sync": "声音和母带对得上", "loudness_true_peak": "响度", "black_freeze_flash_jump": "黑场、定格、闪烁",
+    "clean_master_ocr": "没有字的干净版里有没有残留的字", "platform_vmaf": "压缩后的画质", "subtitles_check": "字幕文件", "ai_label_credits": "“AI 生成”标识和署名表",
+    "timeline": "时间线", "flash": "闪得太快", "graphics": "字和图形", "composite": "贴上去的东西的边缘",
+}
+PART_CODES = ("missing_layer_or_edit_file", "layer_or_edit_hash_mismatch", "missing_sequence_frame_file", "sequence_frame_hash_mismatch", "missing_edit_json")
+HIS_YES: tuple[str, ...] = ("art_not_passed", "not_full_speed_watched", "missing_or_revoked_approval: 当前成片", "check_11_8_failed:human_full_speed_watch")
+
+
+def made_from(p_dir: Path, master_sha: str) -> tuple[Path | None, Path | None]:
+    """The edit list and the clean copy this master was rendered with. Masters from older tools: edit.json as it is now, no clean copy."""
+    made = reel.meta(state_db.get_artifact(p_dir, master_sha))
+    rows = [state_db.get_artifact(p_dir, made[k]) if made.get(k) else None for k in ("edit_sha256", "clean_master_sha256")]
+    edit, clean = (reel.place(p_dir, r) if r else None for r in rows)
+    edit = edit or p_dir / "edit.json"
+    return edit if edit.is_file() else None, clean if clean is not None and clean.is_file() else None
+
+
+def edit_of(p_dir: Path, sha: str) -> Path | None:
+    """The edit list behind a master or behind a file delivered from one. edit.json itself may already hold the next version."""
+    art = state_db.get_artifact(p_dir, sha)
+    parents = json.loads(art["parent_sha256s_json"]) if art and art["kind"] == "delivery_mp4" else []
+    return made_from(p_dir, parents[0] if parents else sha)[0]
+
+
+def lost_parts(p_dir: Path, master_sha: str) -> list[str]:
+    art = state_db.get_artifact(p_dir, master_sha)
+    return [f"parts_lost: {text}" for text in (reel.parts_lost(p_dir, art) if art else [])]
+
+
+NAMES_FILE = "片名_署名.txt"
+
+
+def card_lines(project: Path, file: Path, tier: str) -> list[str]:
+    """What the card of the master must tell him about the delivery: what it adds to the picture, and every permission it rests on.
+    Nothing here is taken from a file alone: words of his are shown only when he really said them."""
+    if tier != "release":
+        return []
+    out = ["给别人看的版本，交付时开头和结尾各 2 秒，右下角会加上“AI 生成”四个字。现在这条里没有"]
+    out.append(f"歌，照你在①说的：{rights.song_text(project)}。记得不对就直接说")
+    if named := rights.authors(project, state_db.sha256_file(file)) if file.is_file() else []:
+        out.append(f"要署名的有 {len(named)} 条，交付时写进“{NAMES_FILE}”，发片子的时候贴进简介：{'；'.join(named)}")
+    told = fm.recall(project / "compliance.json")
+    if reply := str(told.get("license_reply_ref") or "").strip():
+        out.append(f"视频模型能不能公开用，靠的是官方的书面回信：{reply}")
+    elif said := rights.said(project, str(told.get("owner_quote") or "").strip()):
+        when = words.utc(said["said_utc"]).astimezone()
+        out.append(f"视频模型能不能公开用，靠的是你 {when:%m-%d %H:%M} 说的“{words.clean(said['text'])[:60]}”。官方的答复在 {told.get('official_reply_url')}，"
+                   f"{told.get('official_reply_verified_date')} 核过；写着人和电脑都在准许的地区")
+    return out
+
+
+def start_gate(
+    p_dir: Path,
+    master_p: Path,
+    wav_p: Path,
+    *,
+    eff_tier: str,
+    edit_json: Path | None = None,
+    clean_master: Path | None = None,
+    subtitle_files: Any = None,
+    subtitle_font: Any = None,
+    cred_p: Path | None = None,
+    comp_p: Path | None = None,
+    model_keys: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Everything that can refuse a delivery before the encoder starts. The card of the master asks it too, with the same inputs,
+    so that nothing is refused after the user watched the whole film. What only his yes can answer is in `reasons` like the rest."""
+    master_sha = state_db.sha256_file(master_p)
+    made_edit, made_clean = made_from(p_dir, master_sha)
+    ej_p, clean = edit_json or made_edit, clean_master or made_clean
+    cred_p = cred_p or (p_dir / "credits.json" if (p_dir / "credits.json").is_file() else None)
+    comp_p = comp_p or (p_dir / "compliance.json" if (p_dir / "compliance.json").is_file() else None)
+    reasons: list[str] = []
+    if eff_tier == "release":
+        reasons += [f"release: {e}" for e in audit_release_lineage_and_compliance(
+            project_dir=p_dir, master_sha256=master_sha, model_keys=model_keys, credits_path=cred_p, compliance_path=comp_p)[1]]
+    extra: dict[str, Any] = {}
+    if ej_p is not None and ej_p.is_file():
+        extra |= {"edit_json_path": str(ej_p), "edit_json_sha256": state_db.sha256_file(ej_p)}
+    if model_keys:
+        reg_assets, _ = _load_license_catalogs()
+        extra["models"] = {mk: {"release_ok": str((reg_assets.get(mk) or {}).get("release_ok", "不可"))} for mk in model_keys}
+    # The encoder's own results are not known yet; the rest is measured on the master, and what was not looked at is never called passed.
+    checks: dict[str, Any] = {"encode_spec": "通过", "color_tags": "通过", "platform_vmaf": "通过"}
+    checks |= preflight(master_p, wav_p, p_dir, eff_tier=eff_tier, ej_p=ej_p, clean_master=clean, subtitle_files=subtitle_files, subtitle_font=subtitle_font, cred_p=cred_p)
+    checks["ai_label_credits"] = "通过" if eff_tier == "internal" or verify_credits_completeness(cred_p, require_release_ok=True, only=rights.in_film(p_dir, master_sha))[0] else "拦截"
+    # An exception opens the gate for a check nobody made, not for one that failed: the encoder's own check at the end would stop there anyway.
+    reasons += [f"check_11_8_failed:{k}={v!r}" for k, v in checks.items() if v == "拦截"]
+    reasons += lost_parts(p_dir, master_sha)
+    _, more, details = state_db.gate(
+        "master_to_deliver", p_dir, file_path=master_p, file_sha256=master_sha, project_license_tier=eff_tier, extra_checks={**extra, "checks_11_8": checks})
+    return {"reasons": list(dict.fromkeys([*reasons, *more])), "details": details, "checks": checks, "extra": extra, "edit": ej_p, "clean": clean, "credits": cred_p}
+
+
+def plain(p_dir: Path, master_sha: str, reasons: Sequence[str], details: Mapping[str, Any]) -> str:
+    """What the gate said, in sentences that name the file and the way out."""
+    out: list[str] = []
+    lost = any(r.startswith("parts_lost") for r in reasons)  # names the same files in better words
+    for what, key in (("视频", "clip_results"), ("定妆", "still_or_cover_results")):
+        for got in (details.get(key) or {}).values():
+            if not got["ok"] and not (lost and any(r.startswith(("missing_file", "hash_mismatch")) for r in got["reasons"])):
+                out.append(f"{got['shot']} 的{what}过不了交付前的检查，先跑 LMV.cmd next 看它停在哪（程序记的是：{'；'.join(got['reasons'])}）")
+    failed, blank, licence, other = [], [], [], []
+    for reason in reasons:
+        code, _, rest = reason.partition(": ")
+        check, _, value = code.partition(":")[2].partition("=")
+        if code.startswith("referenced_"):
+            continue
+        if reason.startswith(HIS_YES):
+            out.append("这条成片他还没有按正常速度看完、点头")
+        elif code == "parts_lost":
+            out.append(rest)
+        elif code in PART_CODES and lost:
+            continue
+        elif code == "missing_version_state":
+            out.append("这条成片出到一半断过，账本里没记全。用 LMV.cmd post --mode final 照原来的命令再出一次，名字不用换")
+        elif code == "unknown_lineage":
+            out.append(reel.unknown(p_dir, [master_sha]))
+        elif code == "is_trial":
+            out.append("片子里有试拍的东西。换掉再出一版")
+        elif code in ("release", "license_tier"):
+            licence.append(rest.removeprefix("release_lineage: "))
+        elif check:
+            (failed if any(bad in value for bad in ("拦截", "失败")) else blank).append(CHECK_NAMES.get(check, check))
+        else:
+            other.append(reason)
+    if "字幕文件" in failed:
+        failed.remove("字幕文件")
+        out.append("字幕文件没过检查。改好字幕再交付一次，成片不用重看")
+    out += [f"成片自己的检查没过：{'、'.join(dict.fromkeys(failed))}。改好再出一版"] if failed else []
+    out += [f"这几项还没查，先查：{'、'.join(dict.fromkeys(blank))}"] if blank else []
+    out += ["公开版的许可还没齐：" + "；".join(licence)] if licence else []
+    out += ["过不了交付前的检查，程序记的是：" + "；".join(other)] if other else []
+    return "。".join(dict.fromkeys(s for s in out if s))
+
+
+def _book(p_dir: Path, told: Mapping[str, Any]) -> None:
+    """The published file and the word “已交付” come into the ledger together or not at all."""
+    out = Path(told["out"])
+    if told["tier"] == "release" and (named := rights.authors(p_dir, told["master"])):  # who must be named goes with the film, or nobody will remember
+        out.with_name(f"{out.stem}_署名.txt").write_text("\n".join(named) + "\n", "utf-8")
+    with state_db.transaction(p_dir):
+        state_db.register_artifact(
+            p_dir, path=told["out"], kind="delivery_mp4", sha256=told["sha256"], is_trial=False, license_tier=told["tier"], parent_sha256s=[told["master"]],
+            metadata={"license_tier": told["tier"], "encode": told["encode"], "checks_11_8": told["checks"]}, recorded_by="deliver.py")
+        master = Path(told["master_file"])
+        before = state_db.get_latest_version_state(p_dir, shot="MASTER", version=master.stem, file_sha256=told["master"])
+        state_db.record_version_state(
+            p_dir, shot="MASTER", version=before["version"] if before else master.stem, file_sha256=told["master"], file_path=master, delivery="已交付",
+            hard_checks=told["checks"], recorded_by="deliver.py")
+
+
+def _still(his: Callable[[], None]) -> None:
+    try:
+        his()
+    except ValueError as exc:
+        raise PermissionError(f"压好了，可是没有交付，也没有留下文件：{exc}") from exc
+
+
+def unbooked(p_dir: Path) -> list[dict[str, Any]]:
+    """Files that were published when the power went: the ledger was told what was about to be published, and not yet that it was."""
+    if not state_db.has_table(p_dir, "policy"):
+        return []
+    told = {n["sha256"]: n for n in (json.loads(r["value"]) for r in fm.rows(p_dir, "SELECT value FROM policy WHERE key = 'delivery' ORDER BY id"))}
+    return [n for sha, n in told.items() if state_db.get_artifact(p_dir, sha) is None and Path(n["out"]).is_file() and state_db.sha256_file(n["out"]) == sha]
+
+
 def deliver_master(
     *,
     master_mov: str | os.PathLike[str],
@@ -2318,8 +2485,6 @@ def deliver_master(
     producer: str = "LMV",
     produce_id: str | None = None,
     max_gb: float | None = None,
-    burn_ai_label: bool | None = None,
-    synthetic_test: bool = False,
     post_encode_hook: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Full dual-gated (`START` + `END`) delivery pipeline + post-encode 10-item Section 11.8 verification."""
@@ -2327,6 +2492,9 @@ def deliver_master(
     job_proc.system_resources(ROOT, enforce=True)
 
     p_dir = _assert_safe_lmv_path(project_dir, is_dir=True, label="--project") if project_dir is not None else None
+    waiting = unbooked(p_dir) if p_dir is not None and (p_dir / "state.db").is_file() else []
+    if not any(Path(n["out"]) == Path(out_mp4).resolve() and Path(master_mov).is_file() and state_db.sha256_file(master_mov) == n["master"] for n in waiting):
+        _assert_not_immutable_delivered_master(Path(out_mp4).resolve(), p_dir, forbid_any_existing_delivery=True)
     out_p = _assert_safe_lmv_path(out_mp4, is_dir=False, label="--out")
     tmp_out = _assert_safe_lmv_path(
         out_p.parent / f"{out_p.stem}.tmp.{os.getpid()}{out_p.suffix}",
@@ -2344,13 +2512,6 @@ def deliver_master(
     wav_p = Path(master_wav).resolve()
     clean_opt_p = Path(clean_master).resolve() if clean_master is not None else None
     edit_opt_p = Path(edit_json).resolve() if edit_json is not None else None
-    if synthetic_test:
-        _enforce_synthetic_test_guard(
-            p_dir,
-            out_path=out_p,
-            input_paths=(master_p, wav_p, clean_opt_p, edit_opt_p),
-        )
-    _assert_not_immutable_delivered_master(out_p, p_dir, forbid_any_existing_delivery=True)
     _assert_not_immutable_delivered_master(tmp_out, p_dir, forbid_any_existing_delivery=False)
 
     if not master_p.is_file():
@@ -2360,21 +2521,53 @@ def deliver_master(
     if out_p in {master_p, wav_p} or (clean_opt_p is not None and out_p == clean_opt_p):
         raise PermissionError("交付输出路径严禁覆盖输入母版或母带 (Hard Rule 19)")
 
-    use_state_db = not synthetic_test
-
-    if use_state_db:
-        if p_dir is None or not (p_dir / "state.db").is_file():
-            raise FileNotFoundError("正式交付必须指定包含 state.db 的 --project 目录以执行首尾放行门禁")
+    if p_dir is None or not (p_dir / "state.db").is_file():
+        raise FileNotFoundError("正式交付必须指定包含 state.db 的 --project 目录以执行首尾放行门禁")
 
     master_sha = state_db.sha256_file(master_p)
-
     # 1. Unconditionally refuse watermarked preview files BEFORE anything else!
     _reject_if_preview_watermarked(p_dir, master_p, master_sha)
+
+    listen: Callable[[], bool | str] = lambda: True
+
+    def still_his() -> None:
+        """Asked at the start and once more right before the file is published: he may have spoken in the minutes between."""
+
+    if p_dir is not None and state_db.is_strict(p_dir):
+        import book
+        import flow
+        begun = words.utc(fm.now())
+
+        def still_his() -> None:
+            flow.stop_unless(master_sha in flow.need(p_dir, "master").last("master").card.bind()["files"].values(), f"{master_p.name} 不是他点过头的那条成片")
+            flow.stop_unless(not (said := book.unread_since(p_dir, begun)), f"压制的时候他说了“{said}”，这个对话里程序读不懂他的话。先回答他；他没有改主意，再交付一次")
+
+        still_his()
+        listen = flow.stop_heard(p_dir)
+        # The card was made with the song's master and with what this film was rendered from; other inputs would be judged for the first time now.
+        made, song = reel.meta(state_db.get_artifact(p_dir, master_sha)), json.loads((p_dir / "song.json").read_text(encoding="utf-8-sig"))
+        for given, sha, option, what in (
+            (wav_p, song["inputs"]["master"]["sha256"], "--master-wav", "歌曲表 song.json 里的母带"),
+            (edit_opt_p, made.get("edit_sha256"), "--edit", "出这条成片用的剪辑表"),
+            (clean_opt_p, made.get("clean_master_sha256"), "--clean-master", "和这条成片一起出的干净版"),
+        ):
+            flow.stop_unless(given is None or not sha or given.is_file() and state_db.sha256_file(given) == sha,
+                             f"{option} 给的 {given} 不是{what}" + ("" if given is wav_p else f"。去掉 {option}，程序自己会找对的那份"))
+    elif p_dir is not None:
+        import flow
+        made_of = [master_sha, *state_db.inspect_lineage(p_dir, master_sha)["ancestors"]]
+        flow.stop_unless(not (jobs := flow.real_work(made_of)), f"测试区不能交付正式的视频：{'、'.join(jobs)}")
+
+    for told in (n for n in waiting if n["master"] == master_sha):
+        _book(p_dir, told)
+        if Path(told["out"]) == out_p:  # published before the power went, and now written down: nothing is left to do
+            return {"ok": True, "out": told["out"], "out_sha256": told["sha256"], "master": str(master_p), "master_sha256": master_sha, "license_tier": told["tier"],
+                    "encode": told["encode"], "report_11_8": {"target": told["out"], "checks": {k: {"status": v} for k, v in told["checks"].items()}}}
 
     # 2. Resolve & enforce license_tier (Section 12.4)
     eff_tier = license_tier
     proj_id = p_dir.name if p_dir is not None else "LMV-SYNTH"
-    if use_state_db and p_dir is not None:
+    if p_dir is not None:
         pm = state_db.get_project_meta(p_dir)
         if pm is not None:
             proj_id = str(pm["project_id"])
@@ -2400,97 +2593,26 @@ def deliver_master(
                     f"E_INTERNAL_PLATFORM_TAG: internal 项目文件名严禁含公开平台标识 {bad_tok!r} ({out_p.name})"
                 )
 
-    ej_p = (
-        Path(edit_json).resolve()
-        if edit_json is not None
-        else ((p_dir / "edit.json") if (p_dir is not None and (p_dir / "edit.json").is_file()) else None)
+    # 3. START gate BEFORE encoding: the same questions the card of the master already asked
+    start = start_gate(
+        p_dir, master_p, wav_p, eff_tier=eff_tier, edit_json=edit_opt_p, clean_master=clean_opt_p, subtitle_files=subtitle_files, subtitle_font=subtitle_font,
+        cred_p=Path(credits_json).resolve() if credits_json is not None else None,
+        comp_p=Path(compliance_json).resolve() if compliance_json is not None else None,
+        model_keys=model_keys,
     )
-    ej_sha = state_db.sha256_file(ej_p) if (ej_p is not None and ej_p.is_file()) else None
-
-    cred_p = (
-        Path(credits_json).resolve()
-        if credits_json is not None
-        else ((p_dir / "credits.json") if (p_dir is not None and (p_dir / "credits.json").is_file()) else None)
-    )
-    comp_p = (
-        Path(compliance_json).resolve()
-        if compliance_json is not None
-        else ((p_dir / "compliance.json") if (p_dir is not None and (p_dir / "compliance.json").is_file()) else None)
-    )
-
-    if eff_tier == "release":
-        rel_ok, rel_errs, _ = audit_release_lineage_and_compliance(
-            project_dir=p_dir,
-            master_sha256=master_sha,
-            model_keys=model_keys,
-            credits_path=cred_p,
-            compliance_path=comp_p,
-        )
-        if not rel_ok:
-            raise PermissionError("release 许可与 11.10 合规门禁拦截: " + "; ".join(rel_errs))
-
-    # 3. START gate (`state_db.gate('master_to_deliver', ...)`) BEFORE encoding!
-    extra_base: dict[str, Any] = {}
-    if ej_p is not None and ej_sha is not None:
-        extra_base["edit_json_path"] = str(ej_p)
-        extra_base["edit_json_sha256"] = ej_sha
-    if model_keys:
-        reg_assets, _ = _load_license_catalogs()
-        extra_base["models"] = {
-            mk: {"release_ok": str((reg_assets.get(mk) or {}).get("release_ok", "不可"))} for mk in model_keys
-        }
-
-    if use_state_db and p_dir is not None:
-        # Pre-check master's existing 11.8 status / exceptions + lineage + approval at START
-        start_checks: dict[str, Any] = {
-            "encode_spec": "通过",
-            "color_tags": "通过",
-            "audio_master_sync": "通过",
-            "loudness_true_peak": "通过",
-            "black_freeze_flash_jump": "通过",
-            "platform_vmaf": "通过",
-        }
-        # Never fake clean_master_ocr, subtitles_check, or human_full_speed_watch at START!
-        pre_probe = run_checks_11_8(
-            master_p,
-            master_wav=wav_p,
-            project_dir=p_dir,
-            edit_json=ej_p,
-            archive_master=None,
-            clean_master=clean_master,
-            subtitle_files=subtitle_files,
-            subtitle_font=subtitle_font,
-            credits_json=cred_p,
-            license_tier=eff_tier,
-        )
-        for k in ("audio_master_sync", "loudness_true_peak", "black_freeze_flash_jump", "clean_master_ocr", "subtitles_check", "human_full_speed_watch"):
-            start_checks[k] = pre_probe["checks"][k]["status"]
-        start_checks["ai_label_credits"] = "通过" if eff_tier == "internal" else (
-            "通过" if verify_credits_completeness(cred_p, require_release_ok=True)[0] else "拦截"
-        )
-
-        ok_start, reasons_start, _ = state_db.gate(
-            "master_to_deliver",
-            p_dir,
-            file_path=master_p,
-            file_sha256=master_sha,
-            project_license_tier=eff_tier,
-            extra_checks={**extra_base, "checks_11_8": start_checks},
-        )
-        if not ok_start:
-            raise PermissionError(
-                f"state_db.gate('master_to_deliver') 开始前拦截: {'; '.join(reasons_start)}"
-            )
+    if start["reasons"]:
+        raise PermissionError("还不能交付：" + plain(p_dir, master_sha, start["reasons"], start["details"]))
 
     # 4. Encode Appendix A16 H.264 MP4 into temporary output file
     aigc_str = build_aigc_metadata_json(
         producer=producer,
         produce_id=produce_id or proj_id,
     )
-    do_burn_label = bool(burn_ai_label) if burn_ai_label is not None else (eff_tier == "release")
     tmp_out = out_p.parent / f"{out_p.stem}.tmp.{os.getpid()}{out_p.suffix}"
     if tmp_out.exists():
         tmp_out.unlink()
+    if p_dir is not None and state_db.has_table(p_dir, "policy"):
+        fm.note(p_dir, "delivering", {"half": str(tmp_out)})  # so that `next` can name it, should the power go now
 
     try:
         enc_summary = encode_platform_mp4(
@@ -2498,7 +2620,8 @@ def deliver_master(
             tmp_out,
             aigc_json=aigc_str,
             max_gb=max_gb,
-            burn_ai_label=do_burn_label,
+            burn_ai_label=eff_tier == "release",
+            listen=listen,
         )
 
         # Optional deterministic hook for mid-encode revocation unit tests (Section 15.6 #2)
@@ -2511,12 +2634,12 @@ def deliver_master(
             tmp_out,
             master_wav=wav_p,
             project_dir=p_dir,
-            edit_json=ej_p,
+            edit_json=start["edit"],
             archive_master=master_p,
-            clean_master=clean_master,
+            clean_master=start["clean"],
             subtitle_files=subtitle_files,
             subtitle_font=subtitle_font,
-            credits_json=cred_p,
+            credits_json=start["credits"],
             license_tier="release" if eff_tier == "release" else "internal",
         )
         # Note: tmp_out has `.tmp.<pid>` suffix during temp check; re-evaluate internal naming against final `out_p`
@@ -2534,24 +2657,32 @@ def deliver_master(
             )
             raise RuntimeError(f"编码后 11.8 自检未通过 ({blocked_summary})")
 
-        # 6. END gate (`state_db.gate('master_to_deliver', ...)`) catching mid-encode revocations!
-        if use_state_db and p_dir is not None:
+        # 6. What he said in the meantime comes into the ledger first, so that the END gate reads it as it is now.
+        _still(still_his)
+        if p_dir is not None:
             _reject_if_preview_watermarked(p_dir, master_p, master_sha)
             end_checks_map = _checks_map_for_state_gate(post_report, eff_tier)
-            ok_end, reasons_end, _ = state_db.gate(
+            ok_end, reasons_end, details_end = state_db.gate(
                 "master_to_deliver",
                 p_dir,
                 file_path=master_p,
                 file_sha256=master_sha,
                 project_license_tier=eff_tier,
-                extra_checks={**extra_base, "checks_11_8": end_checks_map},
+                extra_checks={**start["extra"], "checks_11_8": end_checks_map},
             )
+            if lost := lost_parts(p_dir, master_sha):
+                ok_end, reasons_end = False, [*reasons_end, *lost]
             if not ok_end:
-                raise PermissionError(
-                    f"state_db.gate('master_to_deliver') 结束复核拦截（出片途中撤销或自检缺批准）: {'; '.join(reasons_end)}"
-                )
+                raise PermissionError("压好以后又查了一遍，过不了，文件没有留下：" + plain(p_dir, master_sha, reasons_end, details_end))
 
         _assert_not_immutable_delivered_master(out_p, p_dir, forbid_any_existing_delivery=True)
+        out_sha = state_db.sha256_file(tmp_out)
+        told = {
+            "out": str(out_p), "sha256": out_sha, "master": master_sha, "master_file": str(master_p), "tier": eff_tier, "encode": enc_summary,
+            "checks": {k: v["status"] for k, v in post_report["checks"].items()},
+        }
+        fm.note(p_dir, "delivery", told)  # what is about to be published, for the next run in case this one does not get to book it
+        _still(still_his)  # the checks above took a minute as well; this is the last moment
         _atomic_publish_no_overwrite(tmp_out, out_p)
     except BaseException:
         if tmp_out.exists():
@@ -2561,37 +2692,10 @@ def deliver_master(
                 pass
         raise
 
-    out_sha = state_db.sha256_file(out_p)
-    if use_state_db and p_dir is not None:
-        state_db.register_artifact(
-            p_dir,
-            path=out_p,
-            kind="delivery_mp4",
-            sha256=out_sha,
-            is_trial=False,
-            license_tier=eff_tier,
-            parent_sha256s=[master_sha],
-            metadata={
-                "license_tier": eff_tier,
-                "encode": enc_summary,
-                "checks_11_8": {k: v["status"] for k, v in post_report["checks"].items()},
-            },
-            recorded_by="deliver.py",
-        )
-        vs_master = state_db.get_latest_version_state(
-            p_dir, shot="MASTER", version=master_p.stem, file_sha256=master_sha
-        )
-        state_db.record_version_state(
-            p_dir,
-            shot="MASTER",
-            version=vs_master["version"] if vs_master else master_p.stem,
-            file_sha256=master_sha,
-            file_path=master_p,
-            delivery="已交付",
-            hard_checks={k: v["status"] for k, v in post_report["checks"].items()},
-            recorded_by="deliver.py",
-        )
-
+    try:
+        _book(p_dir, told)
+    except Exception as exc:
+        raise RuntimeError(f"文件已经交付在 {out_p}，只差记进账本（{exc}）。照原来的命令再跑一次，会接着记完") from exc
     post_report["target"] = str(out_p)
     return {
         "ok": True,
@@ -2608,7 +2712,7 @@ def deliver_master(
 def build_arg_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="deliver.py",
-        description="LMV 7.0 Appendix A16 Delivery Encoder & Section 11.8 10-Item Read-Only Checker",
+        description="LMV Appendix A16 Delivery Encoder & Section 11.8 10-Item Read-Only Checker",
     )
     ap.add_argument("--check", default=None, help="Read-only 10-item Section 11.8 check on an existing MP4")
     ap.add_argument("--master", default=None, help="Input ProRes 4444 archive master MOV to encode for delivery")
@@ -2628,22 +2732,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--producer", default="LMV", help="GB 45438-2025 AIGC ContentProducer name")
     ap.add_argument("--produce-id", default=None, help="GB 45438-2025 AIGC ProduceID")
     ap.add_argument("--max-gb", type=float, default=None, help="Optional file-size cap in GB using 2-pass libx264")
-    ap.add_argument(
-        "--burn-ai-label",
-        action="store_true",
-        default=None,
-        help="Burn visible >=54px >=48f 'AI 生成' corner label during encode (default on release)",
-    )
-    ap.add_argument(
-        "--no-burn-ai-label",
-        action="store_true",
-        help="Do not burn extra AI label in deliver.py (use when already present in master.mov)",
-    )
-    ap.add_argument(
-        "--synthetic-test",
-        action="store_true",
-        help="Isolated unit-test flag (strictly refused on projects/ or existing state.db!)",
-    )
     ap.add_argument("--json", action="store_true", help="Emit structured JSON report to stdout")
     return ap
 
@@ -2672,14 +2760,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 summary_parts = [f"{v['index']}.{k}={v['status']}" for k, v in rep["checks"].items()]
                 print(f"deliver --check ({rep['license_tier']}) | " + " | ".join(summary_parts))
+                print(f"对着这份剪辑表查的：{rep['edit_json'] or '没有'}")
             return 2 if rep["hard_blocked"] else 0
 
         if not args.master or not args.out:
             parser.error("Delivery encode mode requires both --master <master.mov> and --out <output.mp4>")
 
         m_keys = [s.strip() for s in args.model_keys.split(",") if s.strip()] if args.model_keys else None
-        burn_flag: bool | None = False if args.no_burn_ai_label else (True if args.burn_ai_label else None)
-
         res = deliver_master(
             master_mov=args.master,
             out_mp4=args.out,
@@ -2696,8 +2783,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             producer=args.producer,
             produce_id=args.produce_id,
             max_gb=args.max_gb,
-            burn_ai_label=burn_flag,
-            synthetic_test=bool(args.synthetic_test),
         )
     except (ValueError, PermissionError, FileNotFoundError, RuntimeError, OSError) as exc:
         print(f"LMV deliver stopped | {exc}", file=sys.stderr)
@@ -2710,6 +2795,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"deliver ({res['license_tier']}) | out={res['out']} ({res['out_sha256'][:16]}…) "
             f"| mode={res['encode']['mode']}"
         )
+        names = Path(res["out"]).with_name(f"{Path(res['out']).stem}_署名.txt")
+        if names.is_file():
+            print(f"用了别人的东西，要写上名字：{names}。告诉用户，发片子的时候把里面的字贴进简介")
     return 0
 
 

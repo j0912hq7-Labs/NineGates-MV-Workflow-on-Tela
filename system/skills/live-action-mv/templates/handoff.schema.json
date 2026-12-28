@@ -18,7 +18,10 @@
       "minimum": 1
     },
     "previous_sha256": {
-      "type": ["string", "null"],
+      "type": [
+        "string",
+        "null"
+      ],
       "pattern": "^[0-9a-f]{64}$"
     },
     "host": {
@@ -44,7 +47,10 @@
     "files": {
       "type": "array",
       "items": {
-        "type": ["string", "object"]
+        "type": [
+          "string",
+          "object"
+        ]
       }
     },
     "passed": {
@@ -60,13 +66,22 @@
       }
     },
     "waiting_on": {
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "chosen": {
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "rationale": {
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "unverified": {
       "type": "array",
@@ -76,12 +91,21 @@
     },
     "stop_kind": {
       "type": "string",
-      "enum": ["none", "strike_3", "tool_limit_verified", "blocker"]
+      "enum": [
+        "none",
+        "strike_3",
+        "tool_limit_verified",
+        "blocker"
+      ]
     },
     "retry_count": {
       "type": "integer",
       "minimum": 0,
       "maximum": 3
+    },
+    "ledger": {
+      "type": "object",
+      "description": "程序自己写的：账本里过了哪些、等他回哪些"
     }
   }
 }

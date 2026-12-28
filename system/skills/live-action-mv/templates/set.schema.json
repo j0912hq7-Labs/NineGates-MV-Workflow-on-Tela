@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://lmv.local/schemas/7.0/set.schema.json",
+  "$id": "https://lmv.local/schemas/8.0/set.schema.json",
   "title": "LMV Stage & Set Plan (set.json)",
   "type": "object",
   "additionalProperties": false,
@@ -65,7 +65,8 @@
             "maxItems": 3,
             "items": {"type": "number"}
           },
-          "facing": {"type": "string", "minLength": 1}
+          "facing": {"type": "string", "minLength": 1},
+          "eye_height_m": {"type": "number", "minimum": 0.1, "maximum": 2.2}
         }
       }
     },

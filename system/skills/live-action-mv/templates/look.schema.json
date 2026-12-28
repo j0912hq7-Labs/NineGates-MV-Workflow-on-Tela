@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://lmv.local/schemas/7.0/look.schema.json",
+  "$id": "https://lmv.local/schemas/8.0/look.schema.json",
   "title": "LMV Wardrobe & Styling Sheet (look.json)",
   "type": "object",
   "additionalProperties": false,
@@ -113,11 +113,37 @@
     "reference_roles": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["face", "garment", "pose"],
+      "required": ["face"],
       "properties": {
         "face": {"type": "string", "minLength": 1},
+        "side": {"type": "string", "minLength": 1},
+        "body": {"type": "string", "minLength": 1},
+        "hand": {"type": "string", "minLength": 1},
         "garment": {"type": "string", "minLength": 1},
-        "pose": {"type": "string", "minLength": 1}
+        "pose": {"type": "string", "minLength": 1},
+        "depth": {"type": "string", "minLength": 1}
+      }
+    },
+    "en": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["garment", "hair", "makeup", "jewelry"],
+      "properties": {
+        "garment": {"type": "string", "minLength": 3},
+        "hair": {"type": "string", "minLength": 3},
+        "makeup": {"type": "string", "minLength": 3},
+        "jewelry": {"type": "string"}
+      }
+    },
+    "zh": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["garment", "hair", "makeup", "jewelry"],
+      "properties": {
+        "garment": {"type": "string", "minLength": 1},
+        "hair": {"type": "string", "minLength": 1},
+        "makeup": {"type": "string", "minLength": 1},
+        "jewelry": {"type": "string"}
       }
     },
     "approved": {

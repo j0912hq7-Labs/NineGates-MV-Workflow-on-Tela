@@ -485,8 +485,9 @@ class Installer:
             todo.append("install.cmd -Models 装模型")
         if "anchor.head-flat" in anchors and not present(anchors["anchor.head-flat"]):
             todo.append("登记你自己的角色（INSTALL.md 第 5 节）")
-        todo.append(".\\LMV.cmd doctor 体检")
-        say("  下一步：" + "  ".join(f"{'①②③④'[i]} {t}" for i, t in enumerate(todo)))
+        todo.append("第一次用显卡以前做工具卡（INSTALL.md 第 8 节）")
+        todo.append(".\\LMV.cmd next 开工")
+        say("  下一步：" + "  ".join(f"{'①②③④⑤'[i]} {t}" for i, t in enumerate(todo)))
         if "sd.q21fun" in reg and not present(reg["sd.q21fun"]):
             say("  sd.q21fun 是带结构控制补丁的 sd-cli，要自己编译（见 patches\\README.md）；没有它不能用骨架、深度控制。")
 

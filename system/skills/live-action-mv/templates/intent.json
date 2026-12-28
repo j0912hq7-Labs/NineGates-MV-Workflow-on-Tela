@@ -1,14 +1,19 @@
 {
-  "project": "DEMO-R1",
+  "样例": "第①关只要 rights_confirmed 一样，照他说的写（片子给谁看不写在这里，他在卡上回的才算）：可公开 只写 true、false 或 null（还没定），他说的 抄他的话。其余是创意那一步的，换成这部片子的，再删掉这一行",
+  "project": "项目名",
   "version": 1,
-  "license_tier": "internal",
   "target_regions": [
     "internal_local"
   ],
   "rights_confirmed": {
-    "composition_and_lyrics": "待确认",
-    "master_recording": "待确认",
-    "model_release_chain": "internal_only"
+    "composition_and_lyrics": {
+      "可公开": null,
+      "他说的": "待确认"
+    },
+    "master_recording": {
+      "可公开": null,
+      "他说的": "待确认"
+    }
   },
   "character": "CHR-A01",
   "identity_anchor": {
@@ -28,13 +33,13 @@
   ],
   "cover_plan": {
     "source_look": "LOOK-02",
-    "horizontal_4k": [
-      3840,
-      2160
+    "horizontal": [
+      2752,
+      1536
     ],
-    "vertical_4k": [
-      2160,
-      3840
+    "vertical": [
+      1536,
+      2752
     ],
     "title_zone": "右上安全区内，避开双眼与右耳银球钉，由图形层排版"
   },

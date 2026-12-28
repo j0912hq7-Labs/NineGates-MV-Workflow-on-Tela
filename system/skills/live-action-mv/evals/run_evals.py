@@ -1,4 +1,4 @@
-"""LMV Skill 7.1 Section 15.9 Unified Evaluation Runner (`run_evals.py`).
+"""LMV Skill 9.0 Section 15.9 Unified Evaluation Runner (`run_evals.py`).
 
 Runs all 10 deterministic automated test suites (`Tests 1, 2A, 3, 4, 5, 6, 7, 10, 12, 13`)
 plus 4 new 7.1.0 deterministic unit tests (`U1`–`U4`) against the real
@@ -62,6 +62,8 @@ for _p in (str(EVALS_DIR), str(TOOLS_DIR), str(QC_LIB_DIR)):
         sys.path.insert(0, _p)
 
 import job_proc  # noqa: E402
+import site_policy  # noqa: E402
+import side  # noqa: E402
 
 os.environ.update(job_proc.temp_env(ROOT))
 os.environ.setdefault("OMP_NUM_THREADS", "1")
@@ -112,7 +114,7 @@ def _run_lmv_cmd(args: Sequence[str], *, timeout: float = 60.0) -> sp.CompletedP
     env = job_proc.temp_env(ROOT)
     local_py = ROOT / "system" / "python312" / "python.exe"
     if fixtures.LMV_CMD.is_file() and local_py.is_file():
-        cmd = ["cmd.exe", "/d", "/c", str(fixtures.LMV_CMD), *[str(a) for a in args]]
+        cmd = f'cmd.exe /d /s /c "{sp.list2cmdline([str(fixtures.LMV_CMD), *[str(a) for a in args]])}"'  # one string: cmd drops the outer quotes, and the path may hold a space
     else:
         existing_pp = env.get("PYTHONPATH", "")
         pp_parts = [str(TOOLS_DIR), str(QC_LIB_DIR)]
@@ -710,7 +712,7 @@ def run_test_4(sandbox_dir: Path) -> dict[str, Any]:
     cli_subs = _run_lmv_cmd(["subs", "--validate", str(fx["overlap_srt_path"]), "--lang", "KO", "--json"])
     _expect(cli_subs.returncode == 2, f"Expected LMV.cmd subs rc=2 on 1ms overlap, got {cli_subs.returncode}")
 
-    mg_linger = mg.qc_layer(fx["lingering_mov"], 24, lyrics_json=fx["lingering_lyrics_json"])
+    mg_linger = mg.qc_layer(fx["lingering_mov"], 60, lyrics_json=fx["lingering_lyrics_json"])
     _expect(
         mg_linger["ok"] is False and len(mg_linger["lingering_frames_after_exit"]) > 0,
         f"mg.qc_layer failed to catch lingering/overlapping lyric frame: {mg_linger}",
@@ -864,58 +866,30 @@ def run_test_5(sandbox_dir: Path) -> dict[str, Any]:
         )
         _expect(rc_sel_trial != 0, "lmv select failed to refuse --trial still!")
 
-        # Record stage-level "出视频" authorization so `lmv video` reaches and tests the per-still
-        # `selection.json` / `still_to_video` and `--trial` refusal gates specifically
-        state_db.record_approval(
-            proj_dir,
-            gate="出视频",
-            scope="stage:video",
-            quote="批准开始出视频测试",
-            recorded_by="operator",
-        )
+        # A clip starts only from the still the user picked: an unapproved one and a trial one are both refused.
+        # (The commands that lead there are attacked in redteam.py.)
+        def _still_gate(job: str, version: str) -> tuple[bool, list[str]]:
+            picture = sb_jobs / job / "portrait.png"
+            ok, reasons, _ = state_db.gate(
+                "still_to_video",
+                proj_dir,
+                shot=job,
+                version=version,
+                file_path=picture,
+                file_sha256=fixtures.sha256_file(picture),
+            )
+            return ok, reasons
 
-        # Attempt `lmv video` (without --trial) on UnapprovedStill & TrialStill -> BOTH REFUSED
-        rc_vid_unapp, _, err_vid_unapp = _call_main_quiet(
-            lmv.main,
-            [
-                "video",
-                "VidFromUnapproved",
-                "--photo",
-                "UnapprovedStill",
-                "--song",
-                "SongHook",
-                "--project",
-                str(proj_dir),
-            ],
-        )
-        _expect(
-            rc_vid_unapp != 0 and ("定妆" in err_vid_unapp or "still_to_video" in err_vid_unapp),
-            f"lmv video (without --trial) failed to refuse UnapprovedStill: {err_vid_unapp}",
-        )
+        ok_unapp, why_unapp = _still_gate("UnapprovedStill", "v001")
+        _expect(not ok_unapp, "still_to_video let an unapproved still through")
+        ok_trial, why_trial = _still_gate("TrialStill", "v001")
+        _expect(not ok_trial, "still_to_video let a trial still through")
 
-        rc_vid_trial, _, err_vid_trial = _call_main_quiet(
-            lmv.main,
-            [
-                "video",
-                "VidFromTrial",
-                "--photo",
-                "TrialStill",
-                "--song",
-                "SongHook",
-                "--project",
-                str(proj_dir),
-            ],
-        )
-        _expect(
-            rc_vid_trial != 0 and ("试拍" in err_vid_trial or "trial" in err_vid_trial.lower()),
-            f"lmv video (without --trial) failed to refuse TrialStill: {err_vid_trial}",
-        )
-
-        # Also test subprocess .\LMV.cmd video with live unapproved Glass -> REFUSED before touching GPU
+        # The 7.1 way of starting a clip, by job name, no longer exists
         cli_vid_live = _run_lmv_cmd(
             ["video", "EvalNeverCreatedJob", "--photo", "Glass", "--song", "SongHook", "--project", str(proj_dir)]
         )
-        _expect(cli_vid_live.returncode == 2, f"Expected LMV.cmd video rc=2 on unapproved Glass, got {cli_vid_live.returncode}")
+        _expect(cli_vid_live.returncode == 2, f"Expected LMV.cmd video rc=2 on the old form, got {cli_vid_live.returncode}")
 
         # 5.2: Build 5 ineligible candidate.mp4 clips (distinct pixel seeds -> distinct SHA-256s)
         stage = fixtures.build_lowkey_stage_bgr(640, 360)
@@ -1181,22 +1155,21 @@ def run_test_5(sandbox_dir: Path) -> dict[str, Any]:
             _expect(rc_pf != 0, f"post --mode final failed to refuse {label}")
             _expect(rc_d != 0, f"deliver failed to refuse {label}")
 
-            # Also verify `post --mode preview` refuses trial, trial_derivative, unknown_lineage, and revoked!
-            if label != "pending_review":
-                rc_pp, _, _ = _call_main_quiet(
-                    post.main,
-                    [
-                        "--project",
-                        str(proj_dir),
-                        "--edit",
-                        str(edit_p),
-                        "--mode",
-                        "preview",
-                        "--out",
-                        str(work / f"never_preview_{label}.mov"),
-                    ],
-                )
-                _expect(rc_pp != 0, f"post --mode preview failed to refuse {label}!")
+            # `post --mode preview` refuses all five too: since 8.0 a rough cut holds only clips the user said yes to
+            rc_pp, _, _ = _call_main_quiet(
+                post.main,
+                [
+                    "--project",
+                    str(proj_dir),
+                    "--edit",
+                    str(edit_p),
+                    "--mode",
+                    "preview",
+                    "--out",
+                    str(work / f"never_preview_{label}.mov"),
+                ],
+            )
+            _expect(rc_pp != 0, f"post --mode preview failed to refuse {label}!")
 
             refusal_matrix[label] = {
                 "select_refused": rc_s != 0,
@@ -1205,9 +1178,20 @@ def run_test_5(sandbox_dir: Path) -> dict[str, Any]:
                 "deliver_refused": rc_d != 0,
             }
 
-        # 5.3: `post --mode preview` accepts `待你看` non-trial clip ONLY with "粗剪，未验收" watermark,
+        # 5.3: once the user has said yes to that clip, `post --mode preview` takes it, burns "粗剪，未验收" into the picture,
         #      and `deliver` REFUSES that preview output!
         assert pending_edit_path is not None
+        state_db.record_approval(
+            proj_dir,
+            gate="6",
+            scope="clip:S01/v_pending",
+            quote="这条镜头可以进剪辑",
+            recorded_by="operator",
+            shot="S01",
+            version="v_pending",
+            inputs=[approved_still_sha],
+            output_sha256=pend_clip_sha,
+        )
         preview_mov = work / "rough_cut_preview.mov"
         prev_res = post.render_edit(
             project_dir=proj_dir,
@@ -1217,7 +1201,7 @@ def run_test_5(sandbox_dir: Path) -> dict[str, Any]:
         )
         _expect(
             prev_res["ok"] is True and prev_res["is_preview_watermark"] is True and preview_mov.is_file(),
-            f"post --mode preview failed on valid 待你看 clip: {prev_res}",
+            f"post --mode preview failed on an approved clip: {prev_res}",
         )
         prev_art = state_db.get_artifact(proj_dir, prev_res["out_sha256"])
         _expect(prev_art is not None and prev_art["kind"] == "preview_master", f"Unexpected preview artifact: {prev_art}")
@@ -1636,85 +1620,11 @@ def run_test_5(sandbox_dir: Path) -> dict[str, Any]:
             )
             post_hard_check_rejections[post_key] = True
 
-        # (f) `lmv.py still` / `lmv.py video` run `lint` and verify active "出图" / "出视频" owner approval
-        #     BEFORE touching GPU lock or binary!
+        # (f) No old command reaches the GPU, whatever the ledger says. The new path is attacked in redteam.py.
         proj_fg = work / "proj_t5_pre_gpu"
         state_db.init_project(proj_fg, "EVAL-T5-PREGPU", license_tier="internal", recorded_by="operator")
-        (proj_fg / "prompts").mkdir(parents=True, exist_ok=True)
-        fixtures.write_text_lf(
-            proj_fg / "prompts" / "clean_look.txt",
-            "chr_a01_woman, medium portrait under soft tungsten key light, natural skin pores, calm gaze\n",
-        )
-        fixtures.write_text_lf(
-            proj_fg / "prompts" / "bad_lint_look.txt",
-            "chr_a01_woman, V-line jaw, semi-matte skin, 8K ultra-detailed portrait\n",
-        )
-        fixtures.write_json_lf(
-            proj_fg / "looks.json",
-            {
-                "clean_look": {
-                    "prompt": "clean_look",
-                    "reference": "anchor.head-flat",
-                    "width": 960,
-                    "height": 544,
-                    "steps": 20,
-                    "weight": 0.85,
-                },
-                "bad_lint_look": {
-                    "prompt": "bad_lint_look",
-                    "reference": "anchor.head-flat",
-                    "width": 960,
-                    "height": 544,
-                    "steps": 20,
-                    "weight": 0.85,
-                },
-            },
-        )
-        fg_still_dir = fixtures.clone_job_to_sandbox("Glass", sb_jobs, target_name="FgApprovedStill")
-        fg_plan = json.loads((fg_still_dir / "plan.json").read_text(encoding="utf-8"))
-        for s_p_str, s_sha_str in (fg_plan.get("source_sha256") or {}).items():
-            state_db.register_artifact(
-                proj_fg,
-                path=s_p_str,
-                kind="source_input",
-                sha256=s_sha_str,
-                is_trial=False,
-                license_tier="internal",
-                recorded_by="operator",
-            )
-        rc_fg_sel, _, err_fg_sel = _call_main_quiet(
-            lmv.main,
-            [
-                "select",
-                "FgApprovedStill",
-                "--reviewer",
-                "operator",
-                "--note",
-                "批准作为 pre-GPU 门禁测试首帧",
-                "--eight-parts",
-                str(eight_p_file),
-                "--accessories-ok",
-                "--project",
-                str(proj_fg),
-                "--shot",
-                "S01",
-                "--version",
-                "v001",
-                "--golden-out",
-                str(golden_out),
-            ],
-        )
-        _expect(rc_fg_sel == 0, f"Setup select FgApprovedStill failed: {err_fg_sel}")
-        fixtures.clone_job_to_sandbox("SongHook", sb_jobs)
-        d7_template_txt = (ROOT / "system" / "skills" / "live-action-mv" / "templates" / "prompt-ref-mode.txt").read_text(
-            encoding="utf-8"
-        )
-        fixtures.write_text_lf(proj_fg / "prompts" / "clean_video.txt", d7_template_txt)
-        fixtures.write_text_lf(
-            proj_fg / "prompts" / "bad_lint_video.txt",
-            d7_template_txt.rstrip() + " 8K ultra-detailed UI margin\n",
-        )
-
+        state_db.record_approval(proj_fg, gate="出图", scope="still:test", quote="批准测试出图一张", recorded_by="operator")
+        state_db.record_approval(proj_fg, gate="出视频", scope="video:test", quote="批准测试出视频一条", recorded_by="operator")
         orig_launch = lmv.launch
         orig_single_gpu = lmv.single_gpu
 
@@ -1724,134 +1634,27 @@ def run_test_5(sandbox_dir: Path) -> dict[str, Any]:
         try:
             lmv.launch = _trap_gpu
             lmv.single_gpu = _trap_gpu
-
-            # 1) `still` without "出图" approval -> rejected before GPU lock/binary
-            rc_st_noauth, _, err_st_noauth = _call_main_quiet(
-                lmv.main,
-                ["still", "FgStillNoAuth", "--look", "clean_look", "--project", str(proj_fg)],
-            )
-            _expect(
-                rc_st_noauth != 0 and "出图" in err_st_noauth,
-                f"lmv still failed to enforce missing '出图' approval before GPU: {err_st_noauth}",
-            )
-
-            # 2) Record "出图" approval, then `still` with bad lint prompt -> rejected by pre-GPU lint
-            app_st_auth = state_db.record_approval(
-                proj_fg,
-                gate="出图",
-                scope="still:test",
-                quote="批准测试出图一张",
-                recorded_by="operator",
-            )
-            rc_st_lint, _, err_st_lint = _call_main_quiet(
-                lmv.main,
-                ["still", "FgStillBadLint", "--look", "bad_lint_look", "--project", str(proj_fg)],
-            )
-            _expect(
-                rc_st_lint != 0 and "lint" in err_st_lint.lower(),
-                f"lmv still failed to enforce pre-GPU lint before GPU: {err_st_lint}",
-            )
-
-            # 3) Revoke "出图" approval -> `still` rejected again before GPU
-            state_db.revoke(proj_fg, int(app_st_auth["id"]), "撤销刚才的出图授权", "operator")
-            rc_st_rev, _, err_st_rev = _call_main_quiet(
-                lmv.main,
-                ["still", "FgStillRevokedAuth", "--look", "clean_look", "--project", str(proj_fg)],
-            )
-            _expect(
-                rc_st_rev != 0 and "出图" in err_st_rev,
-                f"lmv still failed to reject revoked '出图' approval: {err_st_rev}",
-            )
-
-            # 4) `video` without "出视频" approval -> rejected before GPU lock/binary
-            rc_vd_noauth, _, err_vd_noauth = _call_main_quiet(
-                lmv.main,
-                [
-                    "video",
-                    "FgVidNoAuth",
-                    "--photo",
-                    "FgApprovedStill",
-                    "--song",
-                    "SongHook",
-                    "--prompt",
-                    "clean_video",
-                    "--project",
-                    str(proj_fg),
-                ],
-            )
-            _expect(
-                rc_vd_noauth != 0 and "出视频" in err_vd_noauth,
-                f"lmv video failed to enforce missing '出视频' approval before GPU: {err_vd_noauth}",
-            )
-
-            # 5) Record "出视频" approval, then `video` with bad lint prompt -> rejected by pre-GPU lint
-            app_vd_auth = state_db.record_approval(
-                proj_fg,
-                gate="出视频",
-                scope="video:test",
-                quote="批准测试出视频一条",
-                recorded_by="operator",
-            )
-            rc_vd_lint, _, err_vd_lint = _call_main_quiet(
-                lmv.main,
-                [
-                    "video",
-                    "FgVidBadLint",
-                    "--photo",
-                    "FgApprovedStill",
-                    "--song",
-                    "SongHook",
-                    "--prompt",
-                    "bad_lint_video",
-                    "--project",
-                    str(proj_fg),
-                ],
-            )
-            _expect(
-                rc_vd_lint != 0 and "lint" in err_vd_lint.lower(),
-                f"lmv video failed to enforce pre-GPU lint before GPU: {err_vd_lint}",
-            )
-
-            # 6) Revoke "出视频" approval -> `video` rejected again before GPU
-            state_db.revoke(proj_fg, int(app_vd_auth["id"]), "撤销刚才的出视频授权", "operator")
-            rc_vd_rev, _, err_vd_rev = _call_main_quiet(
-                lmv.main,
-                [
-                    "video",
-                    "FgVidRevokedAuth",
-                    "--photo",
-                    "FgApprovedStill",
-                    "--song",
-                    "SongHook",
-                    "--prompt",
-                    "clean_video",
-                    "--project",
-                    str(proj_fg),
-                ],
-            )
-            _expect(
-                rc_vd_rev != 0 and "出视频" in err_vd_rev,
-                f"lmv video failed to reject revoked '出视频' approval: {err_vd_rev}",
-            )
+            for argv in (
+                ["still", "FgStill"],
+                ["still", "S01"],
+                ["video", "FgVid"],
+                ["video", "S01"],
+                ["trial", "still", "FgTrial", "--prompt", "a quiet street at night"],
+                ["trial", "video", "FgTrial", "--photo", "Glass", "--prompt", "she walks on"],
+            ):
+                rc_fg, _, err_fg = _call_main_quiet(lmv.main, [*argv, "--project", str(proj_fg)])
+                _expect(rc_fg != 0 and "usage:" not in err_fg, f"{argv} was not refused for what it is in a throwaway project: {err_fg}")
         finally:
             lmv.launch = orig_launch
             lmv.single_gpu = orig_single_gpu
-
-        for never_job in (
-            "FgStillNoAuth",
-            "FgStillBadLint",
-            "FgStillRevokedAuth",
-            "FgVidNoAuth",
-            "FgVidBadLint",
-            "FgVidRevokedAuth",
-        ):
-            _expect(not (sb_jobs / never_job).exists(), f"Pre-GPU rejected job {never_job} created directory on disk!")
+        for never_job in ("FgStill", "FgVid", "FgTrial"):
+            _expect(not (sb_jobs / never_job).exists(), f"Refused job {never_job} left a directory on disk")
 
     return {
         "unapproved_and_trial_still_blocked_from_video": True,
         "refusal_matrix_5x4": refusal_matrix,
         "preview_rough_cut": {
-            "accepted_pending_clip": True,
+            "accepted_approved_clip": True,
             "is_preview_watermark": prev_res["is_preview_watermark"],
             "watermark_text": prev_meta.get("watermark_text"),
             "yellow_watermark_pixels_frame0": int(np.count_nonzero(yellow_mask)),
@@ -1944,6 +1747,12 @@ def run_test_6(sandbox_dir: Path) -> dict[str, Any]:
         conn_6a.close()
 
     _expect(jmode_6a == "delete", f"Expected journal_mode=='delete', got {jmode_6a!r}")
+    for init in (True, False):  # a power cut must not lose what was booked: every ledger connection waits for the disk
+        ledger = state_db.connect(proj_6a, init_schema=init)
+        try:
+            _expect(int(ledger.execute("PRAGMA synchronous;").fetchone()[0]) >= 2, f"synchronous must be FULL (init_schema={init})")
+        finally:
+            ledger.close()
     _expect(integ_6a == "ok", f"Expected integrity_check=='ok', got {integ_6a!r}")
     _expect(exp_cnt == 200 and distinct_exp == 200, f"Expected all 200 concurrent events preserved, got {exp_cnt}")
     _expect(ev_cnt == 201, f"Expected 201 total events (1 init + 200 writes), got {ev_cnt}")
@@ -2507,7 +2316,7 @@ def run_test_10(sandbox_dir: Path, *, sandbox: bool = False) -> dict[str, Any]:
         "lmv-tela" in agents_txt
         and "system\\skills\\live-action-mv\\SKILL.md" in agents_txt
         and "全局同名旧技能" in agents_txt
-        and ".\\LMV.cmd status" in agents_txt,
+        and ".\\LMV.cmd next" in agents_txt,
         "AGENTS.md missing mandatory lmv-tela routing or legacy suppression notice",
     )
     claude_txt = claude_md.read_text(encoding="utf-8").strip()
@@ -2583,8 +2392,8 @@ def run_test_10(sandbox_dir: Path, *, sandbox: bool = False) -> dict[str, Any]:
             lmv.JOBS = orig_jobs
         _expect("Tela | standard" in st_out, f"Sandbox lmv.status() missing 'Tela | standard': {st_out}")
     else:
-        cli_st = _run_lmv_cmd(["status"])
-        _expect(cli_st.returncode == 0 and "Tela | standard" in cli_st.stdout, f"LMV.cmd status failed: {cli_st.stderr}")
+        cli_st = _run_lmv_cmd(["status", "--all"])
+        _expect(cli_st.returncode == 0 and "Tela | standard" in cli_st.stdout, f"LMV.cmd status --all failed: {cli_st.stderr}")
     clean_plan = clean.build_cleanup_plan(ROOT)
     _expect(isinstance(clean_plan, Mapping), "clean.build_cleanup_plan failed")
     failures_list = learn.load_failures()
@@ -2933,7 +2742,8 @@ def run_unit_test_u1(sandbox_dir: Path) -> dict[str, Any]:
             );
             INSERT INTO project_meta VALUES ('EVAL-U1-LEG', 'internal', '7.0.0', '2026-12-20T00:00:00Z');
             INSERT INTO approvals(kind, project, gate, scope, quote, recorded_utc, recorded_by)
-                VALUES ('delegate', 'EVAL-U1-LEG', '1', '听歌', '先拆歌曲段落', '2026-12-20T00:00:00Z', 'operator');
+                VALUES ('delegate', 'EVAL-U1-LEG', '1', '听歌', '先拆歌曲段落', '2026-12-20T00:00:00Z', 'operator'),
+                       ('delegate', 'EVAL-U1-LEG', '4', '造型', '造型你自己定', '2026-12-20T00:00:00Z', 'operator');
             INSERT INTO stage_gates(project, gate_num, status, approval_id, note, recorded_utc)
                 VALUES ('EVAL-U1-LEG', 1, '代办通过', 1, '听歌', '2026-12-20T00:00:00Z');
             INSERT INTO events(table_name, row_ref, recorded_utc, recorded_by)
@@ -2964,7 +2774,7 @@ def run_unit_test_u1(sandbox_dir: Path) -> dict[str, Any]:
         proj_leg,
         gate_num=4,
         status="代办通过",
-        approval_id=1,
+        approval_id=2,
         subitem="造型",
         note="迁移后子项测试",
     )
@@ -3014,7 +2824,13 @@ def run_unit_test_u2(sandbox_dir: Path) -> dict[str, Any]:
             # 1) launch(..., project=...) writes "project" into plan.json
             launch_dir = sb_jobs / "JobOwnRelease"
             with contextlib.redirect_stdout(io.StringIO()):
-                lmv.launch(["echo", "ok"], launch_dir, [], [], 30, project=proj_rel.name)
+                ticket = lmv.flow.Ticket(proj_rel, 0, "still", "S01", "近", "", 1, {})
+                spend, lmv.flow.spend = lmv.flow.spend, lambda *_a: None  # no card and no answer here: only the folders are looked at
+                receipt, lmv.flow.receipt = lmv.flow.receipt, lambda *_a: {}
+                try:
+                    lmv.launch(["echo", "ok"], launch_dir, [], [], 30, project=proj_rel.name, ticket=ticket, recipe={})
+                finally:
+                    lmv.flow.spend, lmv.flow.receipt = spend, receipt
             plan_obj = json.loads((launch_dir / "plan.json").read_text(encoding="utf-8"))
             _expect(
                 plan_obj.get("project") == proj_rel.name,
@@ -3267,11 +3083,14 @@ def _build_mini_workspace(mini_root: Path, *, rules_ver: str) -> None:
         f"<!-- 由 LMV.cmd sync-skills 生成。源头 system\\skills\\live-action-mv\\SKILL.md，{rules_ver}，sha256 前 16 位 <16 位>。要改就改源头。 -->\n\n"
         "# LMV\n\n"
         "6. Claude、Codex、agy 三家客户端遵守脱敏规则。\n\n"
-        "## 三、手册路由\n\n"
+        "## 四、读哪一页\n\n"
         "| 编号 | 主题 | 文件 |\n"
         "|---|---|---|\n"
         f"{routing_rows}\n"
     )
+    for page in doctor.EXPECTED_STAGES:
+        fixtures.write_text_lf(skill_dir / "stages" / page, "# 一步\n")
+    skill_body += "\n" + " ".join(f"[页](stages/{page})" for page in doctor.EXPECTED_STAGES) + "\n"
     fixtures.write_text_lf(skill_dir / "SKILL.md", skill_body)
     sync_skills.sync_all(mini_root)
 
@@ -4356,7 +4175,7 @@ def build_unified_15_ledger(
 
 def _write_report_file(out_path: Path, report: Mapping[str, Any]) -> None:
     resolved = out_path.resolve()
-    if resolved.drive.upper() in ("C:", "E:", "F:"):
+    if resolved.drive.upper() in site_policy.DRIVES:
         raise PermissionError(f"Hard Rule 19: refusing to write report to drive {resolved.drive}: {resolved}")
     resolved.parent.mkdir(parents=True, exist_ok=True)
     payload = (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
@@ -4366,7 +4185,7 @@ def _write_report_file(out_path: Path, report: Mapping[str, Any]) -> None:
 def _print_human_ledger(report: Mapping[str, Any]) -> None:
     summary = report["summary"]
     print("=" * 78)
-    print("LMV Skill 7.1 — Section 15.9 + Unit & Adversarial Evaluation Ledger")
+    print("LMV Skill 9.0 — Section 15.9 + Unit & Adversarial Evaluation Ledger")
     print("=" * 78)
     for row in report["ledger"]:
         num = row["test_num"]
@@ -4428,7 +4247,7 @@ def _print_human_ledger(report: Mapping[str, Any]) -> None:
 def build_arg_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="run_evals.py",
-        description="LMV Skill 7.1 Section 15.9 + Unit/Adversarial Evaluation Runner",
+        description="LMV Skill 9.0 Section 15.9 + Unit/Adversarial Evaluation Runner",
     )
     ap.add_argument(
         "--deterministic-only",
@@ -4483,8 +4302,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(get_binding_digests(ROOT), ensure_ascii=False, indent=2))
         return 0
 
+    side.turn()
     t_all_start = time.monotonic()
-    snap_before = fixtures.snapshot_protected_workspace(ROOT)
+    own_writes, workspace_diffs, others = fixtures.watch_own_writes(ROOT), [], []
+
+    def touched(fn: Callable[[Path], dict[str, Any]], sandbox: Path) -> tuple[Any, list[str]]:
+        """(what the test gave or how it failed, what changed in the real workspace meanwhile)."""
+        before = fixtures.snapshot_protected_workspace(ROOT)
+        try:
+            given: Any = fn(sandbox)
+        except Exception as exc:  # noqa: BLE001 - told in the report
+            given = exc
+        return given, fixtures.diff_protected_workspace(before, fixtures.snapshot_protected_workspace(ROOT))
 
     shared_cast: review.Cast | None = None
 
@@ -4533,43 +4362,30 @@ def main(argv: Sequence[str] | None = None) -> int:
                 }
                 continue
             t0 = time.monotonic()
-            try:
-                details = fn(sandbox_dir)
-                det_results[sid] = {
-                    "status": "PASS",
-                    "elapsed_s": round(time.monotonic() - t0, 3),
-                    "details": details,
-                }
-            except Exception as exc:
-                not_shipped = isinstance(exc, FileNotFoundError) and "Missing live replay job directory" in str(exc)
-                not_installed = (isinstance(exc, ValueError) and "缺失或尺寸不符" in str(exc)) or type(exc).__name__ == "NotInstalled"
-                no_character = isinstance(exc, FileNotFoundError) and "anchor.head-flat" in str(exc)
-                if bool(args.sandbox) and sid in media_dependent_ids and (not_shipped or not_installed or no_character):
-                    det_results[sid] = {
-                        "status": "SKIPPED_SANDBOX",
-                        "elapsed_s": round(time.monotonic() - t0, 3),
-                        "details": {
-                            "reason": (
-                                "要用作者本机录下的作业回放，公开版不带"
-                                if not_shipped
-                                else "角色母图还没登记"
-                                if no_character
-                                else "要用的模型还没装"
-                            )
-                            + f"（{type(exc).__name__}: {exc}）"
-                        },
-                    }
-                    continue
-                det_results[sid] = {
-                    "status": "FAIL",
-                    "elapsed_s": round(time.monotonic() - t0, 3),
-                    "error": f"{type(exc).__name__}: {exc}",
-                    "details": {},
-                }
+            given, changed = touched(fn, sandbox_dir)
+            not_shipped = isinstance(given, FileNotFoundError) and "Missing live replay job directory" in str(given)
+            not_installed = (isinstance(given, ValueError) and "缺失或尺寸不符" in str(given)) or type(given).__name__ == "NotInstalled"
+            no_character = isinstance(given, FileNotFoundError) and "anchor.head-flat" in str(given)
+            if bool(args.sandbox) and sid in media_dependent_ids and not changed and (not_shipped or not_installed or no_character):
+                why = "要用作者本机录下的作业回放，公开版不带" if not_shipped else "角色母图还没登记" if no_character else "要用的模型还没装"
+                det_results[sid] = {"status": "SKIPPED_SANDBOX", "elapsed_s": round(time.monotonic() - t0, 3), "details": {"reason": f"{why}（{type(given).__name__}: {given}）"}}
+                continue
+            det_results[sid] = {"status": "PASS", "elapsed_s": round(time.monotonic() - t0, 3), "details": given} if not isinstance(given, Exception) else {
+                "status": "FAIL", "elapsed_s": round(time.monotonic() - t0, 3), "error": f"{type(given).__name__}: {given}", "details": {}}
+            # Another window may be at work on a film. What a test does itself it does each time: it runs again, alone in a new sandbox, and is to blame when the same comes again.
+            for _ in range(3):
+                if not changed or own_writes or any(c.startswith("protected_file_changed") for c in changed):
+                    break
+                others += changed
+                with fixtures.EvalSandbox() as again:
+                    changed = touched(fn, again)[1]
+            if changed:
+                workspace_diffs += [f"{sid}: {c}" for c in changed]
 
-    snap_after = fixtures.snapshot_protected_workspace(ROOT)
-    workspace_diffs = fixtures.diff_protected_workspace(snap_before, snap_after)
+    workspace_diffs += [f"written by the tests: {w}" for w in dict.fromkeys(own_writes)]
     workspace_untouched = len(workspace_diffs) == 0
+    if others and workspace_untouched:
+        print(f"[NOTE] Another window worked on the films meanwhile; no test did this: {others}", file=sys.stderr)
 
     # Resolve optional --workflow-results (or auto-discover DEFAULT_AGENT_RESULTS_PATH)
     agent_results: dict[str, dict[str, Any]] | None = None

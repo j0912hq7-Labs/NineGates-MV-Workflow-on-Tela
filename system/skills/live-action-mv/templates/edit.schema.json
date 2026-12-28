@@ -11,10 +11,7 @@
     "total_frames",
     "tail_frames",
     "song",
-    "clips",
-    "layers",
-    "grade",
-    "finish"
+    "clips"
   ],
   "properties": {
     "fps": {"type": "integer", "const": 24},

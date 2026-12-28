@@ -34,7 +34,7 @@
 
 **要访问的主机。** 下载地址在这五个主机上：`api.nuget.org`、`files.pythonhosted.org`、`github.com`、`huggingface.co`、`storage.googleapis.com`。其中两个会转到别的主机取文件，我这里看到的是 `release-assets.githubusercontent.com` 和 `us.aws.cdn.hf.co`，你那里的 CDN 主机名可能不同。安装器只跟 https 的转向，转到哪里会打印出来。
 
-**放在哪。** 放在本地硬盘上。路径里有空格或中文也能装：安装器的自测在这种路径下跑过。Tela 和出图引擎没有在这种路径下跑过，所以安装器会提醒一句；想省心，就放在没有空格、只有英文的路径里。
+**放在哪。** 放在本地硬盘上。路径里有空格或中文也能装：安装器的自测、拍摄单、剪辑、合成和交付的测试都在这种路径下跑过。Tela 和出图引擎没有在这种路径下跑过，所以安装器会提醒一句；想省心，就放在没有空格、只有英文的路径里。
 
 ## 2. 三步
 
@@ -63,10 +63,12 @@ git clone https://github.com/j0912hq7-Labs/NineGates-MV-Workflow-on-Tela.git
 **然后开工。** 在这个文件夹里打开 Claude Code、Codex 或 Antigravity，说“做一支 MV”。它会先跑：
 
 ```powershell
-.\LMV.cmd status
+.\LMV.cmd next
 ```
 
-运行环境、引擎、模型没装齐的时候，`status` 不会报一堆错，它会列出缺什么、该跑哪条命令，然后停下。角色还没登记的时候它照样能跑，只是提醒一句；到出图那一步才非要角色不可。
+模型、角色没装齐的时候，`next` 照样能跑，它在最后列出缺什么、该跑哪条命令。听歌、创意、分镜这几关不用显卡，可以先做；到出图那一步才非要装齐不可。
+
+**第一次用显卡以前**，这一版工具要你点一次头，见第 8 节的“工具卡”。
 
 ## 3. `install.cmd` 的全部开关
 
@@ -176,21 +178,32 @@ git clone https://github.com/j0912hq7-Labs/NineGates-MV-Workflow-on-Tela.git
 - 程序只认 PNG 文件头，不看图里是谁、拍得好不好。图合不合用，要你自己看。
 - 工作区里已经有同名、内容不同的文件时，它会停下。确认要换，直接调工具并加 `--replace`，见下面。
 - 角色能否对外默认记“待核”。你确认过权利以后，可以自己改。
-- `CHR-A01` 是示例编号。提示词里的触发词在 [recipes.json](system/config/recipes.json) 的 `trigger_token`。
+- `CHR-A01` 是示例编号。
+- 登记角色会改 `system\config\` 里的文件，这些文件在工具锁里。所以先登记角色，再做第 8 节的工具卡；以后换角色，工具卡要重做一次。
+
+**写清她长什么样。** 提示词里描述长相的几个词，从 [character.json](system/config/character.json) 来，刚装好时是空的，程序就写“成年女歌手、脸型、下巴”这种中性的话，长相全靠母图。想写得具体，用英文写，跟着登记工具一起给：
+
+```powershell
+system\python312\python.exe -I -B -X utf8 system\tools\character.py --dir D:\my-character --source "自己拍摄" --license "本人创作，保留全部权利" --confirm-rights --who "adult female singer in her twenties" --cheeks "softly rounded cheeks" --chin "small rounded chin" --eyes "almond-shaped dark brown eyes"
+```
+
+另有 `--skin`，写肤质。程序写提示词时，人一律用 she、her；男性角色现在还不支持，要自己改 `system\tools\sheet.py`。
 
 **角色 LoRA 是可选的。** 你自己训练过的话，用工具直接登记：
 
 ```powershell
-system\python312\python.exe -I -B -X utf8 system\tools\character.py --dir D:\my-character --source "自己拍摄" --license "本人创作，保留全部权利" --confirm-rights --lora D:\my-character\my_id.safetensors --lora-source "自己训练" --lora-license "取决于底模许可"
+system\python312\python.exe -I -B -X utf8 system\tools\character.py --dir D:\my-character --source "自己拍摄" --license "本人创作，保留全部权利" --confirm-rights --lora D:\my-character\my_id.safetensors --lora-source "自己训练" --lora-license "取决于底模许可" --trigger my_token
 ```
+
+`--trigger` 是你训练时用的触发词，会写进 [recipes.json](system/config/recipes.json) 的 `trigger_token`，每张图的提示词都以它开头。没登记 LoRA 就不写触发词。
 
 没登记 LoRA 的时候，出图命令不挂它，只靠母图做身份参考，`check` 和 `doctor` 把它当可选项跳过。这条不挂 LoRA 的路是为公开版新写的。我自己的片子是挂着 LoRA 跑的，所以这条路还没有在显卡上实际跑过；出了问题请来 Issues 说。
 
 ## 6. 骨架和深度控制
 
-定妆的第一趟用骨架或深度图定姿势。这要一个带补丁的 `sd-cli`，登记键是 `sd.q21fun`，放在 `system\still\q21fun\`。它不在安装清单里，要自己编译，没有一键脚本。补丁、三份许可证原文和构建说明都在 [patches](patches)。
+定妆可以用骨架或深度图定姿势。这要一个带补丁的 `sd-cli`，登记键是 `sd.q21fun`，放在 `system\still\q21fun\`。它不在安装清单里，要自己编译，没有一键脚本。补丁、三份许可证原文和构建说明都在 [patches](patches)。
 
-没有它，安装器会在最后提醒一句，`check` 和 `doctor` 把它当可选项跳过。其余三趟、特写和视频照样能跑。
+没有它，安装器会在最后提醒一句，`check` 和 `doctor` 把它当可选项跳过。不用骨架和深度图的出图、视频照样能跑。
 
 ## 7. 离线安装和镜像目录
 
@@ -226,7 +239,7 @@ system\python312\python.exe -I -B -X utf8 system\tools\character.py --dir D:\my-
 先看缺不缺东西：
 
 ```powershell
-.\LMV.cmd status
+.\LMV.cmd next
 ```
 
 再做体检：
@@ -239,9 +252,18 @@ system\python312\python.exe -I -B -X utf8 system\tools\character.py --dir D:\my-
 .\LMV.cmd check --all --sha
 ```
 
-- `status` 没装齐的时候只说缺什么、该跑哪条命令，退出码 2。
-- `doctor` 做整套体检：登记表、哈希、许可、磁盘、显存、临时目录。模型还没装的时候它会逐个报“登记资产缺失”，这是对的，先照 `status` 说的补齐。可选项没装不算错，它会单列一行“可选项没登记或没装”：角色 LoRA、正脸以外的七张母图、带结构控制的出图引擎。它的汇总行会写清这次是“SHA-256 核过 N 项”还是“只比了大小”。
+- `next` 没装齐的时候也能跑，退出码 0，最后列出缺什么、该跑哪条命令。`status --all` 和 `check` 没装齐就停下，说同样的话，退出码 2。
+- `doctor` 做整套体检：登记表、哈希、许可、磁盘、显存、临时目录。模型还没装的时候它会逐个报“登记资产缺失”，这是对的，先照 `next` 说的补齐。可选项没装不算错，它会单列一行“可选项没登记或没装”：角色 LoRA、正脸以外的七张母图、带结构控制的出图引擎。它的汇总行会写清这次是“SHA-256 核过 N 项”还是“只比了大小”。
 - `check --all --sha` 把登记表里每个文件的哈希重算一遍，模型多的时候要几分钟。可选项没装就跳过，会写明跳过了哪几个。仓库里没有示例项目，所以歌曲输入那一项会写“没有核对”。
+
+**工具卡：第一次用显卡以前，你要点一次头。** 工具、登记表、角色文件里任何一个变了，显卡就不开，直到你在工具卡上点头。刚克隆下来还没有这个头。两种办法，选一种：
+
+| | 怎么做 | 换来什么 |
+| :--- | :--- | :--- |
+| 先测再点头 | `.\LMV.cmd evals`，全过以后 `.\LMV.cmd show tools` | 测试在你的机器上真的跑过。八套测试一套接一套，作者的电脑上加起来约 5 小时，不用显卡；放着过夜最省事 |
+| 不测直接点头 | `.\LMV.cmd show tools --open` | 马上能用，卡上写明没测。同一张卡把读话、代办、不先测三条规矩一起打开，以后每一条都能单独关 |
+
+两条命令都只是做卡。AI 把卡发给你，你回编号，才算数。三条规矩各是什么，见 [ARCHITECTURE.md 第 4 节](ARCHITECTURE.md#4-一步一个循环卡回话回执)。
 
 想核对仓库文件有没有下坏或被改过，任何 Python 3.8 以上都行，装完以后也可以用文件夹里的这一份：
 
@@ -263,7 +285,7 @@ system\python312\python.exe -I -B -X utf8 install\selfcheck.py
 
 第一条是工作流的 14 组确定性自测，刚克隆的仓库上有 9 组能跑，另外 5 组会写明为什么跳过。
 
-第二条是安装器的离线自测。它用假的安装包，在临时目录里把整个流程走一遍，不联网，不用显卡：两种 PowerShell 各跑两遍，一遍在普通路径，一遍在带空格和中文的路径，每遍 33 项，一共 132 项。除了文件落在哪，它还查这些：重复跑不重装；装好的文件被改了会重装；模型不确认许可不下载；被改过的安装包、想写到工作区外面的压缩包和安装清单会被拦下；参数写错退出码是 2；`status` 和 `check` 在没装齐的时候说得清缺什么，装齐以后能跑通。它查不了真实的下载，也查不了要用显卡的部分。
+第二条是安装器的离线自测。它用假的安装包，在临时目录里把整个流程走一遍，不联网，不用显卡：两种 PowerShell 各跑两遍，一遍在普通路径，一遍在带空格和中文的路径，每遍 35 项，一共 140 项。除了文件落在哪，它还查这些：重复跑不重装；装好的文件被改了会重装；模型不确认许可不下载；被改过的安装包、想写到工作区外面的压缩包和安装清单会被拦下；参数写错退出码是 2；`next`、`status --all` 和 `check` 在没装齐的时候说得清缺什么，装齐以后能跑通。它查不了真实的下载，也查不了要用显卡的部分。
 
 ## 9. 这台机器上不许碰的地方
 
@@ -308,7 +330,7 @@ system\python312\python.exe -I -B -X utf8 install\selfcheck.py
 | 现象 | 原因和办法 |
 | :--- | :--- |
 | “NineGates: the runtime is not installed yet” | 还没装运行环境。先跑 `install.cmd` |
-| “这个工作区还没装齐，先补上再开工” | 照它列的做：缺引擎跑 `install.cmd`，缺模型跑 `install.cmd -Models`，缺母图照第 5 节登记 |
+| “这个工作区还没装齐，先补上再动显卡” | 照它列的做：缺引擎跑 `install.cmd`，缺模型跑 `install.cmd -Models`，缺母图照第 5 节登记 |
 | “… 的 SHA-256 不符，已删除” | 下载坏了，或者上游换了文件。重跑一次。还不行就跑 `install.cmd -CheckUrls`，把结果发到 Issues |
 | “大小对，SHA-256 不对，没有动它” | 你事先放的那个模型文件内容不对。删掉它，再跑一次，安装器会重新下载 |
 | “还有 N 组没下载…没有确认许可”，退出码 3 | 有许可组被跳过了。读过许可以后，用 `-AcceptLicense` 写明，或者再跑一次逐组回答 |
@@ -318,7 +340,9 @@ system\python312\python.exe -I -B -X utf8 install\selfcheck.py
 | “磁盘剩余 …，这一组要 …” | 腾出空间，或者用 `-Only` 分几次装 |
 | “安装清单和登记表不一致，停” | 清单或登记表被改过。用 `git status` 看看改了什么 |
 | “还有文件和清单对不上…没有替你认下来” | 工作区里有组件和记录的哈希不同，又不是安装器装的。是你自己换的，跑 `system\python312\python.exe -I -B -X utf8 system\tools\inventory.py --write`；不是你换的，删掉那个目录，再跑 `install.cmd` |
-| `doctor` 一片红 | 模型还没到位时是正常的。先看 `.\LMV.cmd status` 说缺什么 |
+| `doctor` 一片红 | 模型还没到位时是正常的。先看 `.\LMV.cmd next` 说缺什么 |
+| “这一版工具他还没点过头，不能动显卡” | 还没做工具卡，或者工具、登记文件变过。照第 8 节跑 `evals`，再 `show tools` |
+| “没过读话测试，只认编号” | 公开版刚装好就是这样。照卡回编号就行；想照平常那样说话，见 [ARCHITECTURE.md 第 4 节](ARCHITECTURE.md#4-一步一个循环卡回话回执) |
 | 命令输出是乱码 | 用 Windows Terminal，或者先执行 `chcp 65001` |
 
 还解决不了，去 [Issues](https://github.com/j0912hq7-Labs/NineGates-MV-Workflow-on-Tela/issues/new/choose) 留言，带上命令和完整输出。别贴角色图、歌曲和项目文件。

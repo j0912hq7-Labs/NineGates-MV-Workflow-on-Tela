@@ -1,0 +1,14 @@
+{
+  "note": "路径都从工作区根目录数起。进片子的层：mode 写 render3d，存 32 位 OPEN_EXR；白模：mode 写 previz，file_format 写 PNG，color_depth 写 16。output_path 里的 #### 是帧号；只渲一张，就写一个文件名，frame_end 和 frame_start 一样。镜头用场景里的相机；要改才加 camera：lens_mm、sensor_mm、location、euler_deg。写错格子名、没有 blend，程序不渲",
+  "mode": "render3d",
+  "blend": "projects/项目名/stage/舞台.blend",
+  "engine": "CYCLES",
+  "samples": 128,
+  "resolution": [1920, 1080],
+  "fps": 24,
+  "frame_start": 1,
+  "frame_end": 96,
+  "output_path": "var/jobs/作业名/beam_####.exr",
+  "file_format": "OPEN_EXR",
+  "color_depth": "32"
+}

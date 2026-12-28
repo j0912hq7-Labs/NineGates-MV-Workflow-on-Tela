@@ -6,18 +6,18 @@
 
 **有：**
 
-- 工作流的规则、17 本手册、结构化数据、模板和自测（`system/skills/live-action-mv/`）；
-- 26 个 Python 工具和 `LMV.cmd`（`system/tools/`）；
+- 工作流的规则、九页关口、17 本手册、结构化数据、模板和测试（`system/skills/live-action-mv/`）；
+- 40 个 Python 工具和 `LMV.cmd`（`system/tools/`）；
 - 安装器、下载清单和安装器自测（`install/`、`install.cmd`）；
 - 定妆结构控制的补丁和构建记录（`patches/`）；
-- 页面上的标题图、图表和主视觉动画（`docs/readme/`）；
-- 官网：三种语言的页面、动画和字体子集（`docs/`）。
+- 官网和说明页用的图、动画、字体子集（`docs/`）。
 
 **没有：**
 
 - 任何模型权重。安装器从公开仓库下载，其中几项是第三方的转存或量化版，见第五节；
 - 任何引擎的二进制文件、Python 运行库、wheel；
 - 任何人物的图像、歌曲、歌词、项目文件和成片；
+- 读话测试的题库和打分脚本，8.0 留下的样片账本：里面有我的真话和本机的内容；
 - Tela 和 MiniMax-H3 官方文档的原文。`upstream/MANIFEST.json` 只记网址、字节数和 SHA-256。
 
 ## 二、这个仓库本身的许可
@@ -28,8 +28,8 @@
 
 ## 三、我自己做的内容
 
-- **规则、手册、数据和工具。** 由我和 AI 助手一起写成。失败库 `failures.jsonl` 和入选记录 `golden.jsonl` 里的“用户原话”是我本人的话。人名、歌名、项目名都换成了代号。
-- **标题图和图表。** SVG 里的文字是轮廓路径，不带字体文件。字形来自 Geist（Vercel，SIL Open Font License 1.1）和 Noto Sans SC、Noto Sans KR（SIL Open Font License 1.1）。官网的 `docs/fonts/` 带着这三种字体的子集，版权声明和许可全文在 [docs/fonts/OFL.txt](docs/fonts/OFL.txt)。
+- **规则、手册、数据和工具。** 由我和 AI 助手一起写成。失败库 `failures.jsonl` 和入选记录 `golden.jsonl` 里的“用户原话”是我本人的话，有几条只留大意，标着“公开版省略”。人名、歌名、项目名都换成了代号。
+- **页面上的图。** SVG 里的文字是轮廓路径，不带字体文件。字形来自 Geist（Vercel，SIL Open Font License 1.1）和 Noto Sans SC、Noto Sans KR（SIL Open Font License 1.1）。官网的 `docs/fonts/` 带着这三种字体的子集，版权声明和许可全文在 [docs/fonts/OFL.txt](docs/fonts/OFL.txt)。
 - **主视觉动画。** 九道金属门升起、官网里穿过九道门，这两段都是我为页面做的三维动画，用 Blender 渲染，不是工作流拍出来的画面，也没有用到任何生成模型。
 
 ## 四、`patches/` 里的第三方代码
