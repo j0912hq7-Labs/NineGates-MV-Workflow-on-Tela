@@ -1,46 +1,57 @@
-<p align="center"><a href="https://j0912hq7-labs.github.io/NineGates-MV-Workflow-on-Tela/"><picture><source type="image/avif" media="(prefers-color-scheme: dark) and (prefers-reduced-motion: no-preference)" srcset="docs/readme/gates-dark.avif"><source media="(prefers-color-scheme: dark)" srcset="docs/readme/gates-still.webp"><source type="image/avif" media="(prefers-reduced-motion: no-preference)" srcset="docs/readme/gates-light.avif"><img width="100%" src="docs/readme/gates.webp" alt="九道烧红的金属门从水面依次升起，冷却成镜面，最后一道门后亮起一块竖屏"></picture></a></p>
+<a href="https://j0912hq7-labs.github.io/NineGates-MV-Workflow-on-Tela/"><picture><source type="image/avif" media="(prefers-reduced-motion: no-preference)" srcset="docs/media/readme.avif"><img width="100%" src="docs/media/readme.webp" alt="九个亮着灯的房间前后相连，从深蓝一路亮到暖白，尽头立着一支麦克风"></picture></a>
 
-<h3 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/brow-dark.svg"><img height="22" src="docs/readme/brow-light.svg" alt="九闸 NineGates"></picture><br><a href="https://j0912hq7-labs.github.io/NineGates-MV-Workflow-on-Tela/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/title-zh-dark.svg"><img width="846" src="docs/readme/title-zh-light.svg" alt="九道闸门，一支真人 MV"></picture></a></h3>
+# 九闸 NineGates
 
-<p align="center">跑在 Tela 上的真人 MV 工作流。从听歌到交付，九道闸门都等你点头。视频接 MiniMax-H3，定妆接 Qwen-Image 2.1，全程在你自己的显卡上跑。</p>
+**九道门，拍一支真人 MV**。从听歌到交付，一共九步。每做完一步，它就停下来，等你点头。
 
-<p align="center"><a href="https://j0912hq7-labs.github.io/NineGates-MV-Workflow-on-Tela/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-site-zh-dark.svg"><img height="40" src="docs/readme/go-site-zh-light.svg" alt="打开官网"></picture></a>&nbsp;&nbsp;<a href="#install"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-install-zh-dark.svg"><img height="40" src="docs/readme/go-install-zh-light.svg" alt="一键安装"></picture></a></p>
+**[看官网](https://j0912hq7-labs.github.io/NineGates-MV-Workflow-on-Tela/)** · [安装](#install) · [架构](ARCHITECTURE.md) · [模型](MODELS.md) · 中文 · [English](README.en.md) · [한국어](README.ko.md)
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/lang-zh-on-dark.svg"><img height="30" src="docs/readme/lang-zh-on-light.svg" alt="中文"></picture>&nbsp;<a href="README.en.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/lang-en-off-dark.svg"><img height="30" src="docs/readme/lang-en-off-light.svg" alt="English"></picture></a>&nbsp;<a href="README.ko.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/lang-ko-off-dark.svg"><img height="30" src="docs/readme/lang-ko-off-light.svg" alt="한국어"></picture></a></p>
+<sub>画面是为页面做的三维动画，不是工作流拍出来的。下面的数字都是实测。</sub>
 
-<p align="center"><a href="ARCHITECTURE.md">架构</a> &nbsp;·&nbsp; <a href="MODELS.md">能接的模型</a> &nbsp;·&nbsp; <a href="system/skills/live-action-mv/SKILL.md">看规则原文</a></p>
+## 9.0：照平常那样说话
 
-<p align="center"><sub>这九道门是为页面做的三维动画，不是工作流拍出来的画面。下面的数字都是实测。</sub></p>
+以前要背口令，或者回卡上的编号。现在对话里的 AI 读懂你的意思，程序再回到对话记录里核对，确认这句话是你亲手打的，才入账。每记一笔，它都念给你听：
 
-<br>
+> 你说：**可以，就照这个拍。**\
+> 它回：我记成（DEMO）：K5 S01、S02 ④单子可以
 
-<h3 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/speed-zh-dark.svg"><img width="846" src="docs/readme/speed-zh-light.svg" alt="一个镜头，202 秒出母版"></picture></h3>
+> 你说：**可以，但是灯再暗一点。**\
+> 它回：我记成（DEMO）：吩咐：“可以，但是灯再暗一点。”
 
-<p align="center">一个 4.46 秒、107 帧、1920×1088 的对口型镜头，在一张 RTX 5080 16 GB 上，母版档用 202.0 秒，显存峰值 8.33 GiB。预演档 103.7 秒，日产档 119.2 秒。超采档先出 2304×1344 再缩到 1920×1080，用 371.8 秒，显存峰值 11.36 GiB。定妆静图，21 张入选图的中位数是 141 秒一张。</p>
+> 你说：**停，今天先到这里。**\
+> 它回：我记成（DEMO）：停。DEMO 的显卡活停下，没用完的额度作废。要接着做，你开口就行，出图出视频我会再问你
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/tiers-zh-dark.svg"><img width="846" src="docs/readme/tiers-zh-light.svg" alt="四个视频档位出一个 4.46 秒镜头的用时：预演 103.7 秒，日产 119.2 秒，母版 202.0 秒，超采 371.8 秒"></picture></p>
+它念错了，你说一声不对，那一笔就作废。靠它放行的后面几步，也跟着退回。
 
-<p align="center">整支片子跑过一次：6 小时 30 分钟，从方案到两版成片。41 张定妆，75 个镜头，8 条抠像，30 秒和 45 秒两版 ProRes 4444 竖屏母版，批准账本里记了 56 条。</p>
+同样 99 句我以前做片子时真说过的话，8.0 读对 31 句，9.0 读对 85 句。没叫停却停了的，从 10 次降到 0。我定的线是 95%，这次 85.9%，没过，还有 3 句多记了一个同意，所以才每记一笔都念给你听。只考了 Claude Opus 5.6，别的模型还没考。
 
 > [!IMPORTANT]
-> **这些数字说的是时间和数量，不是好不好看**\
-> 那次整支试跑没有人守着，定妆、视频、验收三道闸门靠的是一句整体授权，我自己还没看过成片。所以这里只报用时和件数，不报观感。
+> **刚装好时要你自己打开**\
+> 公开版出厂只收卡上的编号。想直接说话，运行 `.\LMV.cmd show rules read`，在卡上回 1。想把定妆、视频和显卡时间也交出去，运行 `.\LMV.cmd show rules hand`。随时可以收回。
 
-<br>
+- **整部交给它，它只问你三次**：开工前点一张代办卡，写明交哪几步、显卡用多少；第一张定妆像不像她；成片能不能交。这三次永远是你的。
+- **只拍一段歌**：30 秒、35 秒的短片也能从头走到交付，不必再用整首。
+- **说过的同意不会丢**：记的时候核对一次，存进账本。聊天记录删了，照样算数。
+- **密钥先遮掉再入账**：贴进对话的密钥，记账前会先遮住。少数样子认不出来，还是别贴。
+- **用多少，装多少**：合成时画面用到哪条装哪条，不再一次全放进内存。这一项还没有在整部片子上量过。
 
-<h3 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/gates-zh-dark.svg"><img width="846" src="docs/readme/gates-zh-light.svg" alt="每过一道闸门，都等你点头"></picture></h3>
+## 九道门
 
-<p align="center">九道闸门依次是段落、创意、动态分镜、分镜灯光、定妆、视频、粗剪、图形特效、验收。定妆、视频、验收必须你亲自看。其余六道可以交代一句，由它代办，选了什么、依据是什么，都写进交接记录。</p>
+| 门 | 做什么 | 谁点头 |
+| :--- | :--- | :--- |
+| **1 听歌** | 数清节拍和段落，定下用整首还是只用一段 | 可以交给它 |
+| **2 创意** | 这支片子讲什么，先用一句话说清 | 可以交给它 |
+| **3 动态分镜** | 静图或白模铺满全曲，先看节奏 | 可以交给它 |
+| **4 四张单** | 分镜、造型、舞台、灯光，开拍前写死 | 可以交给它 |
+| **5 定妆** | 候选图和母图并排，你选一张 | 先等你看 |
+| **6 视频** | 干声带着嘴唱，你看过才往下剪 | 先等你看 |
+| **7 粗剪** | 切点、转场、节奏 | 可以交给它 |
+| **8 图形特效** | 歌词、3D、合成 | 可以交给它 |
+| **9 交付** | 你看过成片，才算完 | 永远等你看 |
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/flow-zh-dark.svg"><img width="846" src="docs/readme/flow-zh-light.svg" alt="九道闸门：段落、创意、动态分镜、分镜灯光、定妆、视频、粗剪、图形特效、验收。定妆、视频、验收必须你亲自看，其余可以交代一句由它代办"></picture></p>
+原话、范围、文件的 SHA-256 一起入账。文件改了，批准作废；你反悔，靠它放行的几步一起作废。客观的错由程序拦：换脸、多肢、断指、腿鞋融合、穿模，见到就不放行。好不好看，由你定。
 
-<p align="center">批准只认你在对话里亲口说的话。每一条都记下原话、范围和文件的 SHA-256。文件一改，批准作废；你反悔，靠它放行的后面几步一起作废。</p>
-
-<p align="center">好不好看由你定，客观的错由程序拦。换脸、多肢、多指、断指、腿鞋融合、脚脱出鞋、穿模，见到就不放行，也不拿给你挑。每张候选图放大看八处：双眼、嘴、两耳、两手、腰和接缝、膝、脚和鞋、脚与地面。没有记录，就等于没检查。</p>
-
-<br>
-
-<h3 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/solved-zh-dark.svg"><img width="846" src="docs/readme/solved-zh-light.svg" alt="它解决了什么"></picture></h3>
+### 它替你守住什么
 
 | 以前常出的事 | 现在怎么做 |
 | :--- | :--- |
@@ -52,48 +63,54 @@
 | 换一个 AI 客户端，就要从头讲一遍 | Claude Code、Codex、Antigravity 读同一份规则。交接记录只追加，不覆盖 |
 | 退出码是 0，就被当成“做好了” | 跑通、机器没拦、AI 看过、你批准，是四件事，汇报里分开写 |
 
-<br>
+## 速度
 
-<h3 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/fixed-zh-dark.svg"><img width="846" src="docs/readme/fixed-zh-light.svg" alt="50 次失败，都写成了规则和拦截"></picture></h3>
+一个 4.46 秒、107 帧、1920×1088 的对口型镜头，一张 RTX 5080 16 GB。定妆静图，21 张入选图的中位数是 141 秒一张。
 
-<p align="center">失败库里有 50 条记录，48 条的原因已经证实。每条都写着现象、原因和现在的拦法。动手之前，<code>lint</code> 会先把相关的 3 条旧教训列出来。</p>
+| 档位 | 用时 | 显存峰值 |
+| :--- | ---: | ---: |
+| 预演 | 103.7 秒 |  |
+| 日产 | 119.2 秒 |  |
+| **母版** | **202.0 秒** | **8.33 GiB** |
+| 超采，2304×1344 缩到 1920×1080 | 371.8 秒 | 11.36 GiB |
 
-<div align="center">
+整支片子跑过一次：6 小时 30 分钟，41 张定妆，75 个镜头，8 条抠像，30 秒和 45 秒两版竖屏母版。
 
-| 出图和工具 | 身份、姿态、手、配饰 | 动作和画面 | 剪辑和思路 | 流程 | 口型、音频、测量 |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| 15 | 11 | 8 | 7 | 5 | 4 |
+> [!IMPORTANT]
+> **这些数字说的是时间，不是好不好看**\
+> 它们是 7.1 时测的。9.0 没有动引擎、模型、配方和提示词，也还没有用它出过一张图、一条视频。那次整支试跑没有人守着，我自己还没看过成片。
 
-</div>
+## 78 次失败，都写成了规则
+
+每条都写着现象、原因和现在的拦法，64 条的原因已经证实。动手之前，`lint` 会先把相关的旧教训列出来。
 
 | 编号 | 出过什么事 | 现在怎么拦 |
 | :---: | :--- | :--- |
-| F9 | 三条口型片带的都是歌头那段音频，没人听就进了片子 | 生成后先用波形互相关核对唱段位置，再由人耳听过是哪一句 |
-| F10 | 用起音包络对齐，把 22.9 秒的偏移测成了 0.18 秒 | 音轨定位一律用原始波形互相关，跳过片头静音 |
-| F13 | 一张接一张地改图，相似度 0.88 → 0.86 → 0.78 | 每次出新定妆都回到母图，不拿成品定妆再改 |
-| F27 | 用户的原话被改写成总结，“收到”被当成批准 | 批准表只逐字记原话，空话一律拒收 |
-| F36 | 母图、姿势照、服装照一起喂，腿和靴子融在一起 | 拆成四趟，每趟只改一件事，各自过闸 |
-| F38 | 身份分数 0.856 过了线，后脚却脱出了鞋 | 身份分数和八处放大检查分开判，两边都过才给你挑 |
-| F42 | 透明图形层用 2 个进程渲 288 帧，漏了 44 帧 | 透明层一律单进程渲染，渲完逐帧校验 |
-| F45 | 预乘图层当直通图层叠，边缘发黑 | 每一层必须写明 alpha 类型和色彩域 |
-| F46 | VAE 按 512 像素分块解码，一条紫色竖缝穿过脸 | 默认整张一次解码 |
-| F50 | 把 0.72 当成身份死线，会拦下 14 张已认可旧图里的 13 张 | 改成过线、复核、拦下三档。机器只拦明显不像的，不替你放行 |
+| F9 | 三条口型片带的都是歌头那段音频，没人听就进了片子 | 先核对波形，再由人耳听过 |
+| F13 | 一张接一张地改图，越改越不像她 | 每次都从单子重新出，不垫旧图 |
+| F27 | 原话被改写成总结，“收到”被当成批准 | 只认你亲手打的字，“收到”不算 |
+| F72 | 挑图先看道具，像她的那几张反而没进片 | 先看脸，再看身材、体态、手脚，最后才看道具 |
+| F73 | 分数过了线，眼神却是斗鸡眼 | 分数只用来提醒，不替你放行 |
+| F75 | AI 替人选了定妆，整批视频做完才被否 | 先过一张，再过一类，再铺开 |
 
-<p align="center"><a href="system/skills/live-action-mv/data/failures.jsonl"><b>50 条全文</b></a> &nbsp;·&nbsp; <a href="system/skills/live-action-mv/manuals/15-repair.md">故障码和重试规则</a></p>
+[全部记录](system/skills/live-action-mv/data/failures.jsonl) · [故障码和重试规则](system/skills/live-action-mv/manuals/15-repair.md)
 
-<br>
+## 一个入口
 
-<h3 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/arch-zh-dark.svg"><img width="846" src="docs/readme/arch-zh-light.svg" alt="一个入口，30 个命令"></picture></h3>
+三家 AI 客户端读同一份规则，都通过 `LMV.cmd` 干活，一共 37 个子命令。位置上的模型和工具都能换：先在登记表里写清来源、哈希和许可，再用 `--trial` 试拍，你看过点了头，才转成生产。
 
-<p align="center">三家 AI 客户端读同一份规则，都通过 <code>LMV.cmd</code> 干活。它后面是三样东西：批准账本、显卡锁、资产登记表。再往下是五个位置，每个位置上的模型和工具都能换。</p>
+```mermaid
+flowchart TB
+  A["Claude Code"] --> L["LMV.cmd"]
+  B["Codex"] --> L
+  C["Antigravity"] --> L
+  L --> D["批准账本"] & E["显卡锁"] & R["资产登记表"]
+  D & E & R --> V["视频<br>Tela · MiniMax-H3"] & I["定妆<br>stable-diffusion.cpp · Qwen-Image 2.1"] & X["文字编码<br>Qwen3-VL 8B"] & Q["质检<br>AuraFace · buffalo_l · MediaPipe"] & P["后期<br>FFmpeg · Blender · OpenFilm"]
+```
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/layers-zh-dark.svg"><img width="846" src="docs/readme/layers-zh-light.svg" alt="架构图：Claude Code、Codex、Antigravity 三家客户端经由 LMV.cmd 的 30 个命令，受批准账本、显卡锁、登记表约束，接到视频、定妆、文字编码、质检、后期五个位置"></picture></p>
+[架构全文](ARCHITECTURE.md)
 
-<p align="center"><a href="ARCHITECTURE.md"><b>架构全文</b></a></p>
-
-<br>
-
-<h3 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/models-zh-dark.svg"><img width="846" src="docs/readme/models-zh-light.svg" alt="能接哪些模型"></picture></h3>
+## 能接哪些模型
 
 | 位置 | 现在接的 | 许可，按登记表 |
 | :--- | :--- | :--- |
@@ -104,53 +121,43 @@
 | 质检 | AuraFace、buffalo_l、MediaPipe | Apache-2.0；非商用研究；待核 |
 | 后期 | FFmpeg 9.0.2（安装器带）；Blender、OpenFilm（可选，另装） | 各自的许可 |
 
-<p align="center">换一个模型分三步。先在登记表里写清来源、字节数、SHA-256、许可和用途。再用 <code>--trial</code> 试拍，试拍的东西不进成片。你看过、点了头，它才转成生产。</p>
-
 > [!IMPORTANT]
 > **模型不在这个仓库里，许可要你自己读**\
-> 安装器从公开仓库下载，按许可一组一组问你。其中几项是第三方的转存或量化版，定妆主模型就是。登记表里记着：MiniMax-H3 的社区许可不含欧盟、英国、韩国、美国，本地运行也算，另有营收条件，公开发布要标明是 AI 生成；Qwen-Image 2.1 只许研究和评估。按现在的登记，只用默认模型的片子过不了给别人看的那道闸门；只给自己看的片子同样受这些许可约束。你所在的地区和用途能不能用，请读许可原文。
+> 安装器从公开仓库下载，按许可一组一组问你，其中几项是第三方的转存或量化版。登记表里记着：MiniMax-H3 的社区许可不含欧盟、英国、韩国、美国，本地运行也算，另有营收条件，公开发布要标明是 AI 生成；Qwen-Image 2.1 只许研究和评估。按现在的登记，只用默认模型的片子过不了给别人看的那一关，只给自己看的也受这些许可约束。
 >
-> 这个仓库本身还没有选定开源许可，根目录现在没有 `LICENSE` 文件，见 [NOTICE.md](NOTICE.md)。
+> 这个仓库本身还没有选定开源许可，根目录没有 `LICENSE` 文件，见 [NOTICE.md](NOTICE.md)。
 
-<p align="center"><a href="MODELS.md"><b>每个模型的仓库、大小和许可</b></a></p>
-
-<br>
+[每个模型的仓库、大小和许可](MODELS.md)
 
 <a id="install"></a>
 
-<h3 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/install-zh-dark.svg"><img width="846" src="docs/readme/install-zh-light.svg" alt="装好它，三步"></picture></h3>
+## 装好它，三步
 
 1. **把仓库放到本地**\
-   下载 ZIP 解压，或者 `git clone`。要 64 位 Windows 10 或 11 和一张 NVIDIA 显卡。磁盘留出 75 GiB 以上，另外给作业留些空间。
+   下载 ZIP 解压，或者 `git clone`。要 64 位 Windows 10 或 11 和一张 NVIDIA 显卡，磁盘留出 75 GiB 以上，另外给作业留些空间。
 2. **双击 `install.cmd`**\
-   它先列出要取的每个文件、大小和来源，你答应了才动手。Python 3.12、质检库、FFmpeg、Tela 0.5.25 和出图引擎，下载 1.80 GiB，都装在这个文件夹里，不动系统。装完它接着问要不要装模型：20 个，62.00 GiB，按许可一组一组确认，没确认的那组不下载。每个文件核对哈希，不符就删掉并停下。
+   它先列出要取的每个文件、大小和来源，你答应了才动手。运行环境和引擎下载 1.80 GiB，都装在这个文件夹里，不动系统。接着问要不要装模型：20 个，62.00 GiB，按许可一组一组确认。每个文件核对哈希，不符就删掉并停下。
 3. **登记你的角色，然后开工**\
-   准备八张你自己的角色母图，文件名是固定的，见 [INSTALL.md](INSTALL.md#5-登记角色)。然后登记：
+   准备八张你自己的角色母图，文件名见 [INSTALL.md](INSTALL.md#5-登记角色)，然后登记：
 
    ```powershell
    .\install.cmd -Character <目录> -CharacterSource "<来源>" -CharacterLicense "<许可>" -ConfirmRights
    ```
 
-   在这个文件夹里打开 Claude Code、Codex 或 Antigravity，说“做一支 MV”。它会先跑 `.\LMV.cmd status`，告诉你做到哪一步、等你定什么。东西没装齐的话，它会说缺什么、该跑哪条命令。
+   在这个文件夹里打开 Claude Code、Codex 或 Antigravity，说“做一支 MV”。它会先跑 `.\LMV.cmd next`，告诉你做到哪一步、等你定什么。
 
-双击一次能装完运行环境、引擎和模型。有两件事不在这一次里：登记角色要你自己的图和一句权利确认；骨架和深度控制要自己编译一个带补丁的出图引擎。
+   第一次用显卡以前要过一张工具卡。跑完 `.\LMV.cmd evals`（八套测试，我的电脑上约 5 小时），再运行 `.\LMV.cmd show tools`；不想先测，就运行 `.\LMV.cmd show tools --open`，卡上会写明没测，听懂平常话和代办也在同一张卡上打开。
 
-不用另装 Python，也不用管理员权限。没有 macOS 和 Linux 版。角色得是你自己创作的成年虚拟人物，或者本人书面同意的成年人。
+不用另装 Python，不用管理员权限，没有 macOS 和 Linux 版。角色得是你自己创作的成年虚拟人物，或者本人书面同意的成年人。骨架和深度控制要自己编译一个带补丁的出图引擎，补丁在 [patches](patches)。
 
-> [!IMPORTANT]
-> **哪些测过，哪些没有**\
-> 只在 Windows 11 加 NVIDIA RTX 5080 16 GB 上跑过。安装器过了 132 项离线自测：Windows PowerShell 5.1 和 PowerShell 7 各跑两遍，一遍在普通路径，一遍在带空格和中文的路径，每遍 33 项。45 个下载地址逐个核对过大小，但整套下载没有从头到尾跑过一遍。不挂角色 LoRA 的出图路径是为公开版新写的，还没有在显卡上跑过。骨架和深度控制要用带补丁的 `sd-cli`，得自己编译，没有一键脚本，补丁在 [patches](patches)。手册目前只有中文。14 组确定性自测里，9 组在刚克隆的仓库上就能跑，另外 5 组要等模型、角色和作者本机的作业回放。要靠多家 AI 客户端作答的情景测试，在公开版上没有重跑。愿意帮忙试的话，来 Issues 告诉我结果。
+### 哪些测过，哪些没有
 
-<p align="center"><a href="INSTALL.md">装不上，或者想只装一部分</a> &nbsp;·&nbsp; <a href="ARCHITECTURE.md">架构</a> &nbsp;·&nbsp; <a href="MODELS.md">模型</a> &nbsp;·&nbsp; <a href="SHA256SUMS.txt">校验清单</a></p>
+公开版在没装引擎和模型的副本上跑了全部自测，没有没过的。安装器 140 项，切音频 162 项。故意绕规矩的办法试了 333 种，第一遍有 23 种没过，修好后重跑都过了。读话记账 128 项过了 121 项，另外 7 项要用我的旧账本，跳过；主测试 14 组里也有 5 组要母图、模型或我的旧作业，跳过。一支 35 秒的假片子从听歌走到交付，出图出视频的引擎是假的，剪辑、合成和交付是真的。9.0 还没有出过一张真图、一条真视频，真实下载和安装也没有跑过。提示词里的人一律写成“她”，男性角色还不支持。
 
-<br>
+## 遇到问题，来找我
 
-<h3 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/chat-zh-dark.svg"><img width="846" src="docs/readme/chat-zh-light.svg" alt="做 MV 时遇到问题，找我"></picture></h3>
-
-<p align="center">去 Issues 留言，或者到我的主页上找微信。中文、英文、韩文都行。</p>
-
-<p align="center"><a href="https://github.com/j0912hq7-Labs/NineGates-MV-Workflow-on-Tela/issues/new/choose"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-issue-zh-dark.svg"><img height="40" src="docs/readme/go-issue-zh-light.svg" alt="去 Issues 留言"></picture></a>&nbsp;&nbsp;<a href="https://j0912hq7-labs.github.io/j0912hq7-Labs/#contact"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/go-me-zh-dark.svg"><img height="40" src="docs/readme/go-me-zh-light.svg" alt="我的主页"></picture></a></p>
+去 [Issues](https://github.com/j0912hq7-Labs/NineGates-MV-Workflow-on-Tela/issues/new/choose) 留言，或者到[我的主页](https://j0912hq7-labs.github.io/j0912hq7-Labs/#contact)找微信。中文、英文、韩文都行。
 
 ---
 
-<sub>独立开发的工作流，与 Tela（sfumato-ai）、MiniMax、Qwen、Pika 没有隶属或合作关系。 <a href="NOTICE.md">版权与许可</a></sub>
+<sub>独立开发的工作流，与 Tela（sfumato-ai）、MiniMax、Qwen、Pika 没有隶属或合作关系。[版权与许可](NOTICE.md)</sub>
