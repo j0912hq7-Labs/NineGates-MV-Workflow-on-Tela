@@ -8,6 +8,8 @@
 
 <sub>The picture is a 3D animation made for this page, not workflow footage. Every number below was measured. The linked documents, the manuals and the command output are in Chinese.</sub>
 
+<sub><a href="LICENSE">MIT (author’s work only)</a> · <a href="NOTICE.md">Scope and third-party notices</a></sub>
+
 ## 9.0: talk the way you talk
 
 It used to take set phrases or the numbers on a card. Now the AI in the conversation reads what you mean, and the program checks the chat log to make sure you typed that sentence yourself before it books anything. Every entry is read back to you (translated here):
@@ -125,7 +127,7 @@ flowchart TB
 > **The models are not in this repository, and the licences are yours to read**\
 > The installer downloads from public repositories and asks you licence by licence. Some of the files are third-party re-hosts or quantised builds. The registry records that the MiniMax-H3 community licence excludes the EU, the UK, Korea and the US, local use included, carries revenue conditions and requires published work to be labelled as AI-generated, and that Qwen-Image 2.1 is for research and evaluation only. As registered today, a film made with only the default models cannot pass the gate for showing it to others, and a film you keep to yourself is bound by the same licences.
 >
-> This repository itself has no open-source licence yet and no `LICENSE` file. See [NOTICE.md](NOTICE.md).
+> The [MIT licence](LICENSE) applies only to original work that j0912hq7-Labs owns and can license separately. Third-party code, models, weights and fonts retain their own terms. See [licence scope and third-party notices](NOTICE.md).
 
 [Repository, size and licence of every model](MODELS.md)
 

@@ -99,4 +99,4 @@
 - **被改的源文件**属于 stable-diffusion.cpp，MIT 许可；构建时链接的 ggml 也是 MIT。两份许可证原文在这个目录里。补丁里的上下文行是它们的代码。
 - **补丁让引擎读的那份权重**（Qwen-Image 2.1 Fun-ControlNet Union）受 Qwen Research License Agreement 约束，原文是 `PAI-Fun-LICENSE`。它只许研究和评估用途，商用要另外向权利人申请。这个目录不带那份权重，也不带 Qwen 或 PAI 的任何文件。
 - 那份协议第 3 条要求的声明：Qwen is licensed under the Qwen RESEARCH LICENSE AGREEMENT, Copyright (c) 2026 Hangzhou Tongyi Laboratory Technology Co., Ltd. All Rights Reserved.
-- **补丁里我写的改动**还没有选定许可，和这个仓库的其余部分一样（见 [NOTICE.md](../NOTICE.md) 第二节）。你可以读它、照它自己编一份来用；再分发或者商用，请先来 Issues 问我。被改的文件见补丁里每一段开头的文件名。
+- **补丁中我原创且可单独授权的改动**采用 [MIT 许可证](../LICENSE)，详见 [授权范围](../NOTICE.md) 第二节。原文件及上下文代码沿用上游许可，模型权重仍受上述协议约束。被改的文件见补丁里每一段开头的文件名。

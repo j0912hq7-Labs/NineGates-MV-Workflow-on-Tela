@@ -22,7 +22,13 @@
 
 ## 二、这个仓库本身的许可
 
-**还没有选定开源许可，仓库根目录现在没有 `LICENSE` 文件。** 想把这里的内容放进自己的项目、再分发或者商用，请先来 [Issues](https://github.com/j0912hq7-Labs/NineGates-MV-Workflow-on-Tela/issues/new/choose) 问我。许可选定以后，这一节会改。
+j0912hq7-Labs 仅将自己享有版权且可单独授权的原创部分按 [MIT 许可证](LICENSE) 发布，涵盖工作流规则、手册、数据、模板、工具、安装器、补丁、官网和动画中的原创内容。按 MIT 条款复用、修改、再分发或商用这些内容，无需另行征得我的同意。所有副本或实质性部分均须保留版权声明和许可声明。
+
+第三方代码、模型及权重、字体及其子集和其他第三方材料仍按各自的许可和声明使用。MIT 授权不改变模型使用或输出发布的条件。
+
+The [MIT licence](LICENSE) covers only original work owned and separately licensable by j0912hq7-Labs. Third-party materials retain their own terms and notices, including any conditions on model use and publication of outputs.
+
+[MIT 라이선스](LICENSE)는 j0912hq7-Labs가 저작권을 보유하고 별도로 허가할 수 있는 창작물에만 적용됩니다. 모델 사용과 결과물 공개 조건을 포함한 제3자 자료의 기존 라이선스와 고지는 그대로 유지됩니다.
 
 `patches/` 里有别人的代码和许可证原文，它们各有各的许可，见第四节。
 
@@ -41,13 +47,13 @@
 | 被改的 stable-diffusion.cpp 源文件 | leejet | MIT | `patches/stable-diffusion.cpp-LICENSE` |
 | 构建时链接的 ggml | The ggml authors | MIT | `patches/ggml-LICENSE` |
 | 补丁让引擎读的那份权重：Qwen-Image 2.1 Fun-ControlNet Union | Hangzhou Tongyi Laboratory Technology Co., Ltd. | Qwen Research License Agreement，只许研究和评估 | `patches/PAI-Fun-LICENSE` |
-| 补丁里我写的改动 | 我 | 还没有选定，和第二节一样 | — |
+| 补丁里我原创且可单独授权的改动 | j0912hq7-Labs | MIT | [LICENSE](LICENSE) |
 
 几点说清楚：
 
 - 这个仓库不带那份权重，也不带 Qwen 或 PAI 的任何文件。`PAI-Fun-LICENSE` 放在这里，是因为补丁的用处就是读那份权重，用它的人需要先看到协议。
 - 构建记录 `build-info.json` 里记了一个 DiffSynth 的提交号，那是写补丁时对照的参考实现。
-- 我写的那部分没有选定许可。在选定之前，你可以读它、照它自己编一份来用；再分发或者商用，请先来 Issues 问我。
+- 补丁中的上游代码和上下文行保留原许可及版权声明。使用补丁读取模型权重时，仍须遵守权重的许可。
 
 Qwen Research License Agreement 第 3 条要求的声明：
 
